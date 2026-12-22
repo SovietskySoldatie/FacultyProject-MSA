@@ -29,6 +29,9 @@ fun NoteLoginScreen(
     onUnlock: (password: String) -> Unit,
     onBack: () -> Unit,
     lockEpoch: Int = 0,
+    showBiometricButton: Boolean = false,
+    biometricMethodLabel: String = "Biometrics",
+    onBiometricUnlock: () -> Unit = {},
     onLockScreen: () -> Unit = {}
 ) {
     var password by remember(noteTitle, lockEpoch) { mutableStateOf("") }
@@ -85,6 +88,19 @@ fun NoteLoginScreen(
                     .height(48.dp)
             ) {
                 Text("Unlock")
+            }
+
+            if (showBiometricButton) {
+                Spacer(modifier = Modifier.height(12.dp))
+
+                FilledTonalButton(
+                    onClick = onBiometricUnlock,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text("Unlock with $biometricMethodLabel")
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

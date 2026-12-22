@@ -3,6 +3,9 @@ package com.example.securevault.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.securevault.biometrics.BiometricAuthResult
+import com.example.securevault.biometrics.BiometricDetectionReport
+import com.example.securevault.biometrics.BiometricMethod
 import com.example.securevault.command.LockTriggerSource
 import com.example.securevault.command.ResumeAfterLockCommand
 import com.example.securevault.data.db.AppDatabase
@@ -116,6 +119,10 @@ open class VaultViewModel(
 
     private val _lockStatusBanner = MutableStateFlow<String?>(null)
     val lockStatusBanner: StateFlow<String?> = _lockStatusBanner.asStateFlow()
+
+    // Biometric capability detection report captured at startup
+    private val _biometricDetectionReport = MutableStateFlow<BiometricDetectionReport?>(null)
+    val biometricDetectionReport: StateFlow<BiometricDetectionReport?> = _biometricDetectionReport.asStateFlow()
 
     // Note Creation draft state (preserves inputs across NotePrivacyScreen & screen-lock)
     private val _creationDraftTitle = MutableStateFlow("")
@@ -237,6 +244,98 @@ open class VaultViewModel(
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
             settingsRepository.updateSettings(transform)
+        }
+    }
+
+    // --- Biometrics Startup Detection & OS Bio API Result Handling (Phase 2 Step 3) ---
+
+    /**
+     * Evaluates auto-detected biometric capabilities at startup.
+     * Presents [AppScreen.BIOMETRIC_SETUP] ONLY on first start-up when biometric methods
+     * are available on the device.
+     */
+    fun evaluateStartupBiometrics(report: BiometricDetectionReport) {
+        _biometricDetectionReport.value = report
+        viewModelScope.launch {
+            val persisted = settingsRepository.getSettings()
+            if (persisted.biometricSetupCompleted) {
+                return@launch
+            }
+            if (report.hasAnyBiometricHardware) {
+                _currentScreen.value = AppScreen.BIOMETRIC_SETUP
+            } else {
+                settingsRepository.updateSettings {
+                    it.copy(
+                        biometricSetupCompleted = true,
+                        biometricEnabled = false,
+                        preferredBiometricMethod = BiometricMethod.NONE
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Persists the user's first-startup biometric method selection and proceeds to [AppScreen.APP_INTRODUCTION].
+     */
+    fun completeBiometricSetup(selectedMethod: BiometricMethod) {
+        viewModelScope.launch {
+            settingsRepository.updateSettings {
+                it.copy(
+                    biometricSetupCompleted = true,
+                    biometricEnabled = selectedMethod != BiometricMethod.NONE,
+                    preferredBiometricMethod = selectedMethod
+                )
+            }
+            _currentScreen.value = AppScreen.APP_INTRODUCTION
+        }
+    }
+
+    fun handleGlobalBiometricResult(
+        result: BiometricAuthResult,
+        onErrorFeedback: () -> Unit = {}
+    ) {
+        when (result) {
+            BiometricAuthResult.Success -> {
+                completeGlobalAuthentication()
+            }
+            BiometricAuthResult.Failed -> {
+                _loginError.value = "Biometric not recognized. Please try again or use password."
+                onErrorFeedback()
+            }
+            BiometricAuthResult.Cancelled -> {
+                // Keep clean password fallback without intrusive error
+            }
+            is BiometricAuthResult.Error -> {
+                _loginError.value = "Biometric error: ${result.message}"
+                onErrorFeedback()
+            }
+            is BiometricAuthResult.NotAvailable -> {
+                _loginError.value = result.reason
+            }
+        }
+    }
+
+    fun handleNoteBiometricResult(
+        result: BiometricAuthResult,
+        onErrorFeedback: () -> Unit = {}
+    ) {
+        when (result) {
+            BiometricAuthResult.Success -> {
+                unlockActiveNoteViaBiometrics()
+            }
+            BiometricAuthResult.Failed -> {
+                _noteLoginError.value = "Biometric not recognized. Please try again or enter note password."
+                onErrorFeedback()
+            }
+            BiometricAuthResult.Cancelled -> Unit
+            is BiometricAuthResult.Error -> {
+                _noteLoginError.value = "Biometric error: ${result.message}"
+                onErrorFeedback()
+            }
+            is BiometricAuthResult.NotAvailable -> {
+                _noteLoginError.value = result.reason
+            }
         }
     }
 

@@ -27,9 +27,19 @@ fun LoginScreen(
     onBack: () -> Unit,
     lockEpoch: Int = 0,
     isReauthResume: Boolean = false,
+    showBiometricButton: Boolean = false,
+    biometricMethodLabel: String = "Biometrics",
+    autoTriggerBiometrics: Boolean = false,
+    onBiometricLogin: () -> Unit = {},
     onLockScreen: () -> Unit = {}
 ) {
     var password by remember(lockEpoch) { mutableStateOf("") }
+
+    LaunchedEffect(lockEpoch, showBiometricButton, autoTriggerBiometrics) {
+        if (showBiometricButton && autoTriggerBiometrics) {
+            onBiometricLogin()
+        }
+    }
 
     VaultScreenScaffold(
         topBar = {
@@ -88,6 +98,19 @@ fun LoginScreen(
                     .height(48.dp)
             ) {
                 Text("Log In")
+            }
+
+            if (showBiometricButton) {
+                Spacer(modifier = Modifier.height(12.dp))
+
+                FilledTonalButton(
+                    onClick = onBiometricLogin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text("Log In with $biometricMethodLabel")
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
