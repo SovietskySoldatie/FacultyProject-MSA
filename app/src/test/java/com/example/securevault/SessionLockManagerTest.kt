@@ -274,4 +274,23 @@ class SessionLockManagerTest {
 
         assertEquals(AppScreen.MAIN, viewModel.currentScreen.value)
     }
+
+    @Test
+    fun lockOnAppIntroductionResumesIntroWithoutLeakingAuthenticatedSession() = runTest(testDispatcher) {
+        repository.setPassword("master")
+        advanceUntilIdle()
+
+        assertEquals(AppScreen.APP_INTRODUCTION, viewModel.currentScreen.value)
+        viewModel.onScreenLocked(LockTriggerSource.OS_SCREEN_OFF)
+        assertEquals(AppScreen.LOGIN, viewModel.currentScreen.value)
+
+        viewModel.login("master")
+        advanceUntilIdle()
+
+        assertEquals(AppScreen.APP_INTRODUCTION, viewModel.currentScreen.value)
+        assertFalse(
+            "Resuming pre-auth AppIntroductionScreen must not leave global session authenticated",
+            viewModel.isGloballyAuthenticated.value
+        )
+    }
 }

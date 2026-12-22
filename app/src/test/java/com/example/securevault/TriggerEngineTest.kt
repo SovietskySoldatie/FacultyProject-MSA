@@ -314,4 +314,52 @@ class TriggerEngineTest {
         assertFalse(proxTrigger.isRunning())
         assertFalse(faceTrigger.isRunning())
     }
+
+    @Test
+    fun rapidStopStartAndModeSwitchingNeverClobbersNewWorkerThread() {
+        val sensorProvider = FakeSensorProvider()
+        val invoker = MainThreadCommandInvoker(MainThreadPoster { it() }, lockDebounceMs = 0L)
+        val lockLatch = CountDownLatch(1)
+        val cmd = LockScreenCommand(
+            source = LockTriggerSource.PROXIMITY_SENSOR,
+            onSessionLock = { lockLatch.countDown() },
+            onDeviceScreenOff = { ScreenLockOutcome.HARDWARE_SCREEN_OFF }
+        )
+
+        val trigger = ProximityLockTrigger(
+            sensorProvider = sensorProvider,
+            lockCommand = cmd,
+            commandInvoker = invoker,
+            initialMode = TriggerExecutionMode.INTERRUPT_DRIVEN,
+            armingDelayMs = 0L,
+            minCooldownMs = 0L
+        )
+
+        // Rapidly alternate modes and stop/start cycles
+        repeat(8) { idx ->
+            val mode = if (idx % 2 == 0) TriggerExecutionMode.POLLING else TriggerExecutionMode.INTERRUPT_DRIVEN
+            trigger.configure(
+                AppSettings(
+                    proximityTriggerEnabled = true,
+                    proximityExecutionMode = mode,
+                    proximityPollIntervalMs = 20L
+                )
+            )
+            trigger.stop()
+            trigger.start()
+        }
+
+        val deadline = System.currentTimeMillis() + 1000L
+        while (sensorProvider.listenerCount(Sensor.TYPE_PROXIMITY) == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertTrue("Trigger must remain running after rapid restarts", trigger.isRunning())
+        assertEquals("No stale sensor listeners should leak", 1, sensorProvider.listenerCount(Sensor.TYPE_PROXIMITY))
+
+        sensorProvider.emit(Sensor.TYPE_PROXIMITY, floatArrayOf(0.0f))
+        assertTrue("Active worker thread must still dispatch lock after restarts", lockLatch.await(2, TimeUnit.SECONDS))
+
+        trigger.stop()
+        assertEquals(0, sensorProvider.listenerCount(Sensor.TYPE_PROXIMITY))
+    }
 }

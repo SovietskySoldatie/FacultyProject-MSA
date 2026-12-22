@@ -7,12 +7,16 @@ import com.example.securevault.command.MainThreadCommandInvoker
 import com.example.securevault.command.MainThreadPoster
 import com.example.securevault.command.ScreenLockOutcome
 import com.example.securevault.model.AppSettings
+import com.example.securevault.triggers.TriggerExecutionMode
 import com.example.securevault.triggers.battery.BatteryPolicyGuard
 import com.example.securevault.triggers.sensor.FaceDownConfig
 import com.example.securevault.triggers.sensor.FaceDownDetector
 import com.example.securevault.triggers.sensor.FaceDownLockTrigger
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class FaceDownDetectorTest {
 
@@ -203,5 +207,159 @@ class FaceDownDetectorTest {
         state.powerSave = true
         assertFalse(guard.isFaceDownAllowed(settings))
         assertTrue(guard.getFaceDownPauseReason(settings)!!.contains("Power Saver"))
+    }
+
+    @Test
+    fun realisticNonUniformSensorIntervalsTriggerAccelSettlement() {
+        val detector = FaceDownDetector(
+            FaceDownConfig(
+                flipAngleDeg = 120f,
+                motionVariationThreshold = 2.0f,
+                stillnessMaxDeltaThreshold = 0.35f,
+                stillnessDurationMs = 300L,
+                useProximityAssist = false
+            )
+        )
+
+        var t = 10_000L
+        var triggered = false
+
+        detector.onAccelerometerSample(0f, 0f, 9.8f, t)
+        detector.onGyroscopeSample(0f, 0f, 0f, t)
+
+        // Flip over ~630ms with non-round 70ms steps (never lands on exact t - 300 boundaries)
+        for (step in 1..9) {
+            t += 70L
+            triggered = detector.onGyroscopeSample(3.8f, 0f, 0f, t) || triggered
+            val z = (9.8f - step * 2.2f).coerceAtLeast(-9.8f)
+            triggered = detector.onAccelerometerSample(0.1f, 0f, z, t) || triggered
+        }
+        assertFalse(triggered)
+
+        // Impact spike followed by quiet inverted readings at non-uniform 70ms/23ms/19ms intervals
+        t += 70L
+        detector.onAccelerometerSample(0f, 0f, -12.6f, t)
+        t += 70L
+        detector.onAccelerometerSample(0f, 0f, -9.8f, t)
+
+        val jitteredSteps = listOf(70L, 68L, 73L, 69L, 72L, 71L)
+        for (dt in jitteredSteps) {
+            t += dt
+            detector.onGyroscopeSample(0.01f, 0f, 0f, t)
+            triggered = detector.onAccelerometerSample(0.02f, -0.02f, -9.81f, t) || triggered
+        }
+
+        assertTrue(
+            "Non-uniform realistic sensor intervals must trigger once contiguous quiet span >= 300ms",
+            triggered
+        )
+    }
+
+    @Test
+    fun faceDownLockTriggerFiresEndToEndInBothInterruptAndPollingModes() {
+        val sensorProvider = FakeSensorProvider()
+        val guard = BatteryPolicyGuard(FakeBatteryStateProvider(batteryPct = 85))
+        val invoker = MainThreadCommandInvoker(MainThreadPoster { it() }, lockDebounceMs = 0L)
+
+        // 1. POLLING mode with accelerometer variation settlement (previously broken because samples consumed state)
+        val pollClock = AtomicLong(20_000L)
+        val pollLatch = CountDownLatch(1)
+        val pollCmd = LockScreenCommand(
+            source = LockTriggerSource.FACE_DOWN_SENSOR,
+            onSessionLock = { pollLatch.countDown() },
+            onDeviceScreenOff = { ScreenLockOutcome.HARDWARE_SCREEN_OFF }
+        )
+        val pollTrigger = FaceDownLockTrigger(
+            sensorProvider = sensorProvider,
+            batteryPolicyGuard = guard,
+            lockCommand = pollCmd,
+            commandInvoker = invoker,
+            initialSettings = AppSettings(
+                faceDownTriggerEnabled = true,
+                faceDownExecutionMode = TriggerExecutionMode.POLLING,
+                faceDownUseProximityAssist = false
+            ),
+            pollIntervalOverrideMs = 20L,
+            minCooldownMs = 0L,
+            clockMs = { pollClock.get() }
+        )
+
+        pollTrigger.start()
+        val deadline1 = System.currentTimeMillis() + 1000L
+        while (sensorProvider.listenerCount(Sensor.TYPE_GYROSCOPE) == 0 && System.currentTimeMillis() < deadline1) {
+            Thread.sleep(10)
+        }
+        assertEquals(1, sensorProvider.listenerCount(Sensor.TYPE_GYROSCOPE))
+        assertEquals(1, sensorProvider.listenerCount(Sensor.TYPE_ACCELEROMETER))
+
+        var t = pollClock.get()
+        sensorProvider.emit(Sensor.TYPE_GYROSCOPE, floatArrayOf(0f, 0f, 0f), t)
+        sensorProvider.emit(Sensor.TYPE_ACCELEROMETER, floatArrayOf(0f, 0f, 9.8f), t)
+        for (step in 1..7) {
+            t += 100L
+            pollClock.set(t)
+            sensorProvider.emit(Sensor.TYPE_GYROSCOPE, floatArrayOf(3.8f, 0f, 0f), t)
+            sensorProvider.emit(Sensor.TYPE_ACCELEROMETER, floatArrayOf(0f, 0f, 9.8f - step * 2.8f), t)
+        }
+        t += 70L
+        pollClock.set(t)
+        sensorProvider.emit(Sensor.TYPE_ACCELEROMETER, floatArrayOf(0f, 0f, -12.5f), t)
+        t += 70L
+        pollClock.set(t)
+        sensorProvider.emit(Sensor.TYPE_ACCELEROMETER, floatArrayOf(0f, 0f, -9.8f), t)
+        for (step in 1..6) {
+            t += 70L
+            pollClock.set(t)
+            sensorProvider.emit(Sensor.TYPE_ACCELEROMETER, floatArrayOf(0.01f, -0.01f, -9.81f), t)
+        }
+        // Advance polling clock slightly past last sample timestamp (realistic async poll timing)
+        pollClock.set(t + 35L)
+
+        assertTrue(
+            "FaceDownLockTrigger in POLLING mode must fire after gyro flip + accel settlement",
+            pollLatch.await(2, TimeUnit.SECONDS)
+        )
+        pollTrigger.stop()
+        assertEquals(0, sensorProvider.listenerCount(Sensor.TYPE_GYROSCOPE))
+
+        // 2. INTERRUPT_DRIVEN mode with gyro + proximity
+        val irqLatch = CountDownLatch(1)
+        val irqCmd = LockScreenCommand(
+            source = LockTriggerSource.FACE_DOWN_SENSOR,
+            onSessionLock = { irqLatch.countDown() },
+            onDeviceScreenOff = { ScreenLockOutcome.HARDWARE_SCREEN_OFF }
+        )
+        val irqTrigger = FaceDownLockTrigger(
+            sensorProvider = sensorProvider,
+            batteryPolicyGuard = guard,
+            lockCommand = irqCmd,
+            commandInvoker = invoker,
+            initialSettings = AppSettings(
+                faceDownTriggerEnabled = true,
+                faceDownExecutionMode = TriggerExecutionMode.INTERRUPT_DRIVEN,
+                faceDownUseProximityAssist = true
+            ),
+            minCooldownMs = 0L
+        )
+        irqTrigger.start()
+        val deadline2 = System.currentTimeMillis() + 1000L
+        while (sensorProvider.listenerCount(Sensor.TYPE_GYROSCOPE) == 0 && System.currentTimeMillis() < deadline2) {
+            Thread.sleep(10)
+        }
+        var t2 = 50_000L
+        sensorProvider.emit(Sensor.TYPE_GYROSCOPE, floatArrayOf(0f, 0f, 0f), t2)
+        for (step in 1..6) {
+            t2 += 100L
+            sensorProvider.emit(Sensor.TYPE_GYROSCOPE, floatArrayOf(0f, 4.0f, 0f), t2)
+        }
+        t2 += 50L
+        sensorProvider.emit(Sensor.TYPE_PROXIMITY, floatArrayOf(0.0f), t2)
+
+        assertTrue(
+            "FaceDownLockTrigger in INTERRUPT_DRIVEN mode must fire on gyro flip + proximity near",
+            irqLatch.await(2, TimeUnit.SECONDS)
+        )
+        irqTrigger.stop()
+        assertEquals(0, sensorProvider.listenerCount(Sensor.TYPE_GYROSCOPE))
     }
 }

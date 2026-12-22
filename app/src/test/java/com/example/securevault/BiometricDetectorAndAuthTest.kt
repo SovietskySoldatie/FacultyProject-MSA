@@ -226,4 +226,43 @@ class BiometricDetectorAndAuthTest {
             AndroidBiometricAuthService.resolveAllowedAuthenticators(BiometricMethod.FACE)
         )
     }
+
+    @Test
+    fun mixedStrongUnenrolledAndWeakEnrolledMapsPerModalityAndRefreshesWithoutRerouting() = runTest(testDispatcher) {
+        val mixedReport = AndroidBiometricCapabilityDetector.buildDetectionReport(
+            strongStatus = BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
+            weakStatus = BiometricManager.BIOMETRIC_SUCCESS,
+            hasFingerprintFeature = true,
+            hasFaceFeature = true,
+            hasIrisFeature = false
+        )
+
+        val fpInfo = mixedReport.availableMethods.first { it.method == BiometricMethod.FINGERPRINT }
+        val faceInfo = mixedReport.availableMethods.first { it.method == BiometricMethod.FACE }
+        assertFalse("Strong fingerprint must not be reported enrolled when strongStatus is NONE_ENROLLED", fpInfo.isEnrolled)
+        assertTrue("Weak face recognition should be reported enrolled", faceInfo.isEnrolled)
+        assertFalse(mixedReport.isMethodEnrolled(BiometricMethod.FINGERPRINT))
+        assertTrue(mixedReport.isMethodEnrolled(BiometricMethod.FACE))
+
+        // First startup routes to setup, user completes setup
+        viewModel.evaluateStartupBiometrics(mixedReport)
+        advanceUntilIdle()
+        assertEquals(AppScreen.BIOMETRIC_SETUP, viewModel.currentScreen.value)
+
+        viewModel.completeBiometricSetup(BiometricMethod.FINGERPRINT)
+        advanceUntilIdle()
+        assertEquals(AppScreen.APP_INTRODUCTION, viewModel.currentScreen.value)
+
+        // User enrolls fingerprint in OS settings and returns -> refresh updates capability without re-showing setup
+        val enrolledReport = AndroidBiometricCapabilityDetector.buildDetectionReport(
+            strongStatus = BiometricManager.BIOMETRIC_SUCCESS,
+            weakStatus = BiometricManager.BIOMETRIC_SUCCESS,
+            hasFingerprintFeature = true,
+            hasFaceFeature = true,
+            hasIrisFeature = false
+        )
+        viewModel.refreshBiometricCapabilities(enrolledReport)
+        assertEquals(AppScreen.APP_INTRODUCTION, viewModel.currentScreen.value)
+        assertTrue(viewModel.biometricDetectionReport.value!!.isMethodEnrolled(BiometricMethod.FINGERPRINT))
+    }
 }
