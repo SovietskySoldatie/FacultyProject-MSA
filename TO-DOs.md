@@ -3,37 +3,71 @@
     - [x] Add original specifications (`specs/original specs.txt`)
     - [x] Decompose specifications into formal specs (`specs/formal specs.md`)
     - [x] Add and decompose project requirements (`reqs/reqs.md`)
-    - [x] Add documentations (`docs/crud_and_db_architecture.md`)
+    - [x] Add documentations (`docs/crud_and_db_architecture.md`, `docs/phase2_development_plan.md`)
 - [ ] Define project architecture
     - [ ] Hardware-Software codesign partitioning
-        - [ ] Identify hardware architecture and platform constraints (sensors, biometrics, hardware Keystore/TEE, power/lifecycle)
-        - [ ] Define software architecture (presentation layer, crypto vault service, sensor panic manager, encrypted local repository)
+        - [ ] Identify hardware architecture and platform constraints (sensors, biometrics, DeviceAdmin screen-off, hardware Keystore/TEE, power/lifecycle)
+        - [ ] Define software architecture (presentation layer, Command layer, session lock manager, extensible sensor trigger engine, biometric service, encrypted local repository)
             - [ ] Add UML diagrams for:
                 - [x] Use cases (`reqs/reqs.md`)
-                - [x] Components (`reqs/reqs.md`)
+                - [x] Components (`reqs/reqs.md`, `docs/phase2_development_plan.md`)
                 - [x] Main states (`reqs/reqs.md`)
-                - [ ] Sequence flows
+                - [x] Sequence flows (Phase 2 Screen-Lock & Re-auth Resume in `docs/phase2_development_plan.md`)
         - [ ] Merge HW & SW architectures
     - [x] Create package and module structure
     - [x] Review package structure
     - [x] Improve package structure (if needed)
     - [x] Create interfaces & base contracts
-    - [x] Document architecture (`docs/crud_and_db_architecture.md`)
-        - [ ] Add diagrams (Mermaid architecture diagrams, state machines, and sequence flows)
+    - [x] Document architecture (`docs/crud_and_db_architecture.md`, `docs/phase2_development_plan.md`)
+        - [x] Add Phase 2 Mermaid diagrams (architecture, command/trigger class hierarchy, lock/resume sequence, face-down sensor fusion in `docs/phase2_development_plan.md`)
         - [x] Keep architecture up-to-date
 - [ ] Define software & hardware design
-    - [ ] Define hardware abstraction layer (Sensors, Biometrics, Haptics)
-    - [x] Define data models, schemas, and persistence contracts
+    - [x] Design Phase 2 development plan (`docs/phase2_development_plan.md`) covering Command pattern, screen-locking, extensible triggers, biometrics, and settings
+    - [ ] Implement hardware abstraction layer (DeviceAdmin Screen Lock, Sensors, Biometrics, Battery Guard, Haptics)
+    - [x] Define data models, schemas, and persistence contracts (Phase 1 Schemas 1 & 2 implemented; Phase 2 Schema 3 `app_settings` specified)
 - [ ] Implement code
-    - [x] Initial ramp-up
+    - [x] Phase 1 — Initial ramp-up & CRUD prototype
         - [x] Define interfaces and contracts
         - [x] Implement base app logic and lifecycle services
-    - [ ] Prepare demo
         - [x] Implement working prototype (note CRUD, local SQLite persistence, 10 screen categories)
-        - [ ] Vault biometrics and sensor panic lock
-    - TBA
-- [x] Implement tests
-    - [x] Unit tests for Note domain models (preview, password, polymorphism, copyWith, equals symmetry)
-    - [x] Unit tests for Repository and SQLite schemas (CRUD, atomic @Transaction privacy mutation with new note creation & old note deletion, auto ID generation)
-    - [x] Unit tests for ViewModel navigation across all 10 screen categories (including NoteCreation draft retention via NotePrivacyScreen and safe unlock checks)
-    - [x] Unit tests for boundary conditions, empty preview handling across conversions and copies, back routing, and edge cases (44 passed tests)
+    - [ ] Phase 2 — Screen-Locking, Extensible Triggers, Biometrics & Settings (`docs/phase2_development_plan.md`)
+        - [ ] **2.0 Command Pattern Infrastructure (`command/`)**
+            - [ ] Create `VaultCommand`, `ScreenLockCommand` / `LockScreenCommand`, `SessionCommands`, `AuthCommands`, `SettingsCommands`
+            - [ ] Create `MainThreadCommandInvoker` (Main Looper dispatch + lock debounce)
+        - [ ] **2.1 Screen-Locking Measures & Exact Session Resumption (`lock/`, `viewmodel/`, `ui/components/`)**
+            - [ ] Implement `VaultDeviceAdminReceiver`, `res/xml/device_admin_policies.xml`, and `DeviceScreenLockController` (`DevicePolicyManager.lockNow()` + fallback)
+            - [ ] Implement `ScreenStateBroadcastReceiver` (`ACTION_SCREEN_OFF`, `ACTION_SCREEN_ON`, `ACTION_USER_PRESENT`) and `HapticFeedbackController`
+            - [ ] Implement `SessionLockManager` (global auth state, `pendingResumeScreen`, `LoginMode.REAUTH_RESUME`, `lockEpoch` password clearing)
+            - [ ] Hoist `NoteEditScreen` unsaved drafts into `VaultViewModel` and clear password inputs on sign-in screens (`LoginScreen` restart; `ResetPasswordScreen`, `SetPasswordScreen`, `NoteLoginScreen`, `NotePrivacyScreen` box clearing)
+            - [ ] Create shared `VaultScreenScaffold` with persistent bottom-of-screen Lock button across all screens (raising existing buttons/FABs)
+        - [ ] **2.2 Extensible Screen-Lock Triggers & Threading Engine (`triggers/`)**
+            - [ ] Create `ScreenLockTrigger` interface and `AbstractScreenLockTrigger` (`Runnable` template method supporting `POLLING` and `INTERRUPT_DRIVEN` modes with main-thread dispatch)
+            - [ ] Create `ScreenLockTriggerRegistry` and `ScreenLockTriggerOrchestrator` (start threads on app start & screen turn-on; stop cleanly on screen turn-off / background)
+            - [ ] Implement `ManualButtonLockTrigger` (bound to `VaultScreenScaffold` bottom button)
+            - [ ] Implement `SensorProvider` abstraction and `ProximityLockTrigger` (near detection similar to phone calls)
+            - [ ] Implement `FaceDownDetector` (gyroscope flip + (accelerometer variation OR proximity), rejecting lying-in-bed upside-down false positives), `BatteryPolicyGuard`, and `FaceDownLockTrigger`
+        - [ ] **2.3 Biometrics Auto-Detection & OS Bio API Login (`biometrics/`, `ui/BiometricSetupScreen.kt`)**
+            - [ ] Add `androidx.biometric` & `fragment-ktx` dependencies, migrate `MainActivity` to `FragmentActivity`, add `USE_BIOMETRIC` permission
+            - [ ] Implement `BiometricCapabilityDetector` (startup hardware & enrollment auto-detection)
+            - [ ] Implement `BiometricSetupScreen` (shown only at first start-up when biometric methods are detected)
+            - [ ] Implement `BiometricAuthService` (`BiometricPrompt` wrapper) and integrate into `LoginScreen` (and optionally `NoteLoginScreen`)
+        - [ ] **2.4 Settings Persistence & Settings Screen (`data/`, `model/AppSettings.kt`, `ui/SettingsScreen.kt`)**
+            - [ ] Add `AppSettings`, `SettingsEntity`, `SettingsDao`, `SettingsRepository`, and `AppDatabase` v2 (`MIGRATION_1_2`)
+            - [ ] Implement `SettingsScreen` (Device Admin, lock behavior, trigger toggles/modes/sensitivities, battery-usage protection, biometric preferences)
+            - [ ] Add `Settings` entry point exclusively in `MainScreen` with global-login access guard in `VaultViewModel`
+    - [ ] Prepare demo
+        - [x] Working CRUD prototype
+        - [ ] Phase 2 end-to-end demo (screen-locking, triggers, biometrics, settings)
+- [ ] Implement tests
+    - [x] Phase 1 Unit Tests (44 passed tests)
+        - [x] Unit tests for Note domain models (preview, password, polymorphism, copyWith, equals symmetry)
+        - [x] Unit tests for Repository and SQLite schemas (CRUD, atomic @Transaction privacy mutation with new note creation & old note deletion, auto ID generation)
+        - [x] Unit tests for ViewModel navigation across all 10 screen categories (including NoteCreation draft retention via NotePrivacyScreen and safe unlock checks)
+        - [x] Unit tests for boundary conditions, empty preview handling across conversions and copies, back routing, and edge cases
+    - [ ] Phase 2 Unit & Hardware Verification Tests
+        - [ ] `CommandAndLockTest` (Command execution, Main-thread invoker, debounce)
+        - [ ] `SessionLockManagerTest` (Screen-by-screen lock/resume matrix, password clearing, global login restart, `REAUTH_RESUME` back-button guard)
+        - [ ] `TriggerEngineTest` (`AbstractScreenLockTrigger` polling & interrupt thread modes, orchestrator start/stop lifecycle)
+        - [ ] `FaceDownDetectorTest` (Gyro + Accel variation, Gyro + Proximity, lying-in-bed rejection, battery guard auto-disable)
+        - [ ] `BiometricDetectorAndAuthTest` (Startup auto-detection, first-startup-only routing, OS Bio API result handling)
+        - [ ] `SettingsRepositoryAndViewModelTest` (Settings Room persistence & migration, `MainScreen`-only access guard, live trigger updates)
