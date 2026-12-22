@@ -1,0 +1,487 @@
+package com.example.securevault.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.securevault.biometrics.BiometricDetectionReport
+import com.example.securevault.biometrics.BiometricMethod
+import com.example.securevault.model.AppSettings
+import com.example.securevault.triggers.TriggerExecutionMode
+import com.example.securevault.triggers.TriggerRuntimeStatus
+import com.example.securevault.triggers.sensor.FaceDownLockTrigger
+import com.example.securevault.triggers.sensor.ProximityLockTrigger
+import com.example.securevault.ui.components.VaultScreenScaffold
+import kotlin.math.roundToInt
+
+/**
+ * Screen 12: SettingsScreen
+ *
+ * Accessible exclusively after global login from [MainScreen].
+ * Lets the user manage Device Admin screen-off permission, screen-lock behavior,
+ * automatic sensor triggers (toggles, polling vs interrupt execution modes, sensitivities),
+ * battery-usage protection, and OS biometric authentication preferences.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    isDeviceAdminActive: Boolean,
+    triggerStatuses: List<TriggerRuntimeStatus>,
+    biometricReport: BiometricDetectionReport?,
+    onRequestDeviceAdmin: () -> Unit,
+    onUpdateSetting: (key: String, transform: (AppSettings) -> AppSettings) -> Unit,
+    onToggleTrigger: (triggerId: String, enabled: Boolean) -> Unit,
+    onBack: () -> Unit,
+    onLockScreen: () -> Unit = {}
+) {
+    val proxStatus = triggerStatuses.firstOrNull { it.id == ProximityLockTrigger.ID }
+    val faceDownStatus = triggerStatuses.firstOrNull { it.id == FaceDownLockTrigger.ID }
+
+    VaultScreenScaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                navigationIcon = {
+                    TextButton(onClick = onBack) {
+                        Text("Back", fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        },
+        onLockScreen = onLockScreen
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // --- Section 1: Screen-Lock & Device Permissions ---
+            SettingsSectionCard(title = "Screen-Lock & Permissions") {
+                Text(
+                    text = if (isDeviceAdminActive) {
+                        "Device Admin Status: Active (physical screen shut-off enabled)"
+                    } else {
+                        "Device Admin Status: Inactive (locks app only; grant Device Admin to physically shut off the screen)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isDeviceAdminActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    }
+                )
+
+                if (!isDeviceAdminActive) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = onRequestDeviceAdmin,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Enable Device Admin Screen-Off")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SettingsSwitchRow(
+                    title = "Require Sign-In After Screen-Lock",
+                    subtitle = "Requires global login after any screen-lock and resumes exactly where you left off.",
+                    checked = settings.requireSignInOnScreenLock,
+                    onCheckedChange = { enabled ->
+                        onUpdateSetting("require_sign_in_on_screen_lock") {
+                            it.copy(requireSignInOnScreenLock = enabled)
+                        }
+                    }
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                SettingsSwitchRow(
+                    title = "Haptic Feedback",
+                    subtitle = "Short vibration pulse on screen-lock and double pulse on auth error.",
+                    checked = settings.enableHapticFeedback,
+                    onCheckedChange = { enabled ->
+                        onUpdateSetting("enable_haptic_feedback") {
+                            it.copy(enableHapticFeedback = enabled)
+                        }
+                    }
+                )
+            }
+
+            // --- Section 2: Automatic Screen-Lock Triggers ---
+            SettingsSectionCard(title = "Automatic Screen-Lock Triggers") {
+                // Proximity Sensor
+                val proxSupported = proxStatus?.isHardwareSupported ?: true
+                SettingsSwitchRow(
+                    title = "Proximity Sensor Trigger",
+                    subtitle = when {
+                        !proxSupported -> "Proximity sensor hardware not available on this device."
+                        proxStatus?.isRunning == true -> "Active (${settings.proximityExecutionMode.displayLabel()}) — locks when sensor is covered."
+                        else -> "Locks screen when proximity sensor activates (like during calls)."
+                    },
+                    checked = settings.proximityTriggerEnabled,
+                    enabled = proxSupported,
+                    onCheckedChange = { enabled ->
+                        onToggleTrigger(ProximityLockTrigger.ID, enabled)
+                    }
+                )
+
+                if (settings.proximityTriggerEnabled && proxSupported) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ExecutionModeSelector(
+                        label = "Proximity Thread Mode",
+                        selected = settings.proximityExecutionMode,
+                        onSelect = { mode ->
+                            onUpdateSetting("proximity_execution_mode") {
+                                it.copy(proximityExecutionMode = mode)
+                            }
+                        }
+                    )
+
+                    if (settings.proximityExecutionMode == TriggerExecutionMode.POLLING) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Proximity Poll Interval: ${settings.proximityPollIntervalMs} ms",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Slider(
+                            value = settings.proximityPollIntervalMs.toFloat(),
+                            onValueChange = { value ->
+                                val rounded = (value / 50f).roundToInt() * 50L
+                                onUpdateSetting("proximity_poll_interval_ms") {
+                                    it.copy(proximityPollIntervalMs = rounded.coerceIn(50L, 1000L))
+                                }
+                            },
+                            valueRange = 50f..1000f
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                // Face-Down Sensor Fusion
+                val faceSupported = faceDownStatus?.isHardwareSupported ?: true
+                SettingsSwitchRow(
+                    title = "Face-Down Trigger",
+                    subtitle = when {
+                        !faceSupported -> "Requires Gyroscope plus Accelerometer or Proximity sensor."
+                        faceDownStatus?.pausedByBattery == true -> faceDownStatus.pauseReason ?: "Paused due to battery policy."
+                        faceDownStatus?.isRunning == true -> "Active (${settings.faceDownExecutionMode.displayLabel()}) — Gyroscope + (Accel Variation / Proximity). Lying-in-bed safe."
+                        else -> "Locks when placed face-down using gyroscope + accelerometer variation / proximity."
+                    },
+                    checked = settings.faceDownTriggerEnabled,
+                    enabled = faceSupported,
+                    onCheckedChange = { enabled ->
+                        onToggleTrigger(FaceDownLockTrigger.ID, enabled)
+                    }
+                )
+
+                if (faceDownStatus?.pausedByBattery == true && !faceDownStatus.pauseReason.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = faceDownStatus.pauseReason,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+
+                if (settings.faceDownTriggerEnabled && faceSupported) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ExecutionModeSelector(
+                        label = "Face-Down Thread Mode",
+                        selected = settings.faceDownExecutionMode,
+                        onSelect = { mode ->
+                            onUpdateSetting("face_down_execution_mode") {
+                                it.copy(faceDownExecutionMode = mode)
+                            }
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    SettingsSwitchRow(
+                        title = "Proximity Assist for Face-Down",
+                        subtitle = "Confirm flip immediately when screen is covered by surface.",
+                        checked = settings.faceDownUseProximityAssist,
+                        onCheckedChange = { enabled ->
+                            onUpdateSetting("face_down_use_proximity_assist") {
+                                it.copy(faceDownUseProximityAssist = enabled)
+                            }
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Flip Rotation Threshold: ${settings.faceDownFlipAngleDeg.roundToInt()}°",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Slider(
+                        value = settings.faceDownFlipAngleDeg,
+                        onValueChange = { deg ->
+                            onUpdateSetting("face_down_flip_angle_deg") {
+                                it.copy(faceDownFlipAngleDeg = deg.roundToInt().toFloat())
+                            }
+                        },
+                        valueRange = 90f..160f
+                    )
+
+                    Text(
+                        text = "Accelerometer Variation Sensitivity: ${"%.1f".format(settings.faceDownAccelVariationThreshold)} m/s²",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Slider(
+                        value = settings.faceDownAccelVariationThreshold,
+                        onValueChange = { threshold ->
+                            val snapped = (threshold * 10f).roundToInt() / 10f
+                            onUpdateSetting("face_down_accel_variation_threshold") {
+                                it.copy(faceDownAccelVariationThreshold = snapped)
+                            }
+                        },
+                        valueRange = 1.0f..5.0f
+                    )
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                // Battery Protection
+                SettingsSwitchRow(
+                    title = "Auto-Disable Face-Down on Low Battery",
+                    subtitle = "Automatically pauses gyroscope/accelerometer monitoring when battery is low or Power Saver is active.",
+                    checked = settings.disableFaceDownOnLowBattery,
+                    onCheckedChange = { enabled ->
+                        onUpdateSetting("disable_face_down_on_low_battery") {
+                            it.copy(disableFaceDownOnLowBattery = enabled)
+                        }
+                    }
+                )
+
+                if (settings.disableFaceDownOnLowBattery) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Low Battery Pause Threshold: ${settings.lowBatteryThresholdPct}%",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Slider(
+                        value = settings.lowBatteryThresholdPct.toFloat(),
+                        onValueChange = { pct ->
+                            onUpdateSetting("low_battery_threshold_pct") {
+                                it.copy(lowBatteryThresholdPct = pct.roundToInt().coerceIn(10, 40))
+                            }
+                        },
+                        valueRange = 10f..40f
+                    )
+                }
+            }
+
+            // --- Section 3: Biometrics ---
+            SettingsSectionCard(title = "Biometric Authentication") {
+                val hasBioHardware = biometricReport?.hasAnyBiometricHardware ?: false
+                val hasEnrolled = biometricReport?.hasEnrolledBiometrics ?: false
+
+                Text(
+                    text = biometricReport?.statusSummary ?: "Checking device biometrics...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SettingsSwitchRow(
+                    title = "Enable Biometric Login",
+                    subtitle = if (hasEnrolled) {
+                        "Use the device's OS Biometric API to sign in."
+                    } else {
+                        "Enroll biometrics in Android Settings to use biometric login."
+                    },
+                    checked = settings.biometricEnabled,
+                    enabled = hasBioHardware,
+                    onCheckedChange = { enabled ->
+                        val fallbackMethod = biometricReport?.availableMethods?.firstOrNull()?.method
+                            ?: BiometricMethod.DEVICE_BIOMETRIC_STRONG
+                        onUpdateSetting("biometric_enabled") {
+                            it.copy(
+                                biometricEnabled = enabled,
+                                preferredBiometricMethod = if (enabled && it.preferredBiometricMethod == BiometricMethod.NONE) {
+                                    fallbackMethod
+                                } else if (!enabled) {
+                                    BiometricMethod.NONE
+                                } else {
+                                    it.preferredBiometricMethod
+                                }
+                            )
+                        }
+                    }
+                )
+
+                if (settings.biometricEnabled && biometricReport != null && biometricReport.availableMethods.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Preferred Biometric Method",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    biometricReport.availableMethods.forEach { capability ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = settings.preferredBiometricMethod == capability.method,
+                                onClick = {
+                                    onUpdateSetting("preferred_biometric_method") {
+                                        it.copy(preferredBiometricMethod = capability.method)
+                                    }
+                                }
+                            )
+                            Text(
+                                text = capability.method.displayName,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                    SettingsSwitchRow(
+                        title = "Auto-Prompt Biometrics on Login",
+                        subtitle = "Automatically open the OS biometric prompt when LoginScreen appears.",
+                        checked = settings.biometricAutoPromptOnLogin,
+                        onCheckedChange = { enabled ->
+                            onUpdateSetting("biometric_auto_prompt_on_login") {
+                                it.copy(biometricAutoPromptOnLogin = enabled)
+                            }
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    SettingsSwitchRow(
+                        title = "Allow Biometrics for Private Notes",
+                        subtitle = "Offer OS biometric unlock alongside the note password on NoteLoginScreen.",
+                        checked = settings.biometricForPrivateNotes,
+                        onCheckedChange = { enabled ->
+                            onUpdateSetting("biometric_for_private_notes") {
+                                it.copy(biometricForPrivateNotes = enabled)
+                            }
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
+@Composable
+private fun ExecutionModeSelector(
+    label: String,
+    selected: TriggerExecutionMode,
+    onSelect: (TriggerExecutionMode) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = selected == TriggerExecutionMode.INTERRUPT_DRIVEN,
+                onClick = { onSelect(TriggerExecutionMode.INTERRUPT_DRIVEN) },
+                label = { Text("HW/OS Interrupt") },
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = selected == TriggerExecutionMode.POLLING,
+                onClick = { onSelect(TriggerExecutionMode.POLLING) },
+                label = { Text("Periodic Polling") },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+private fun TriggerExecutionMode.displayLabel(): String = when (this) {
+    TriggerExecutionMode.INTERRUPT_DRIVEN -> "Interrupt-driven"
+    TriggerExecutionMode.POLLING -> "Polling"
+}

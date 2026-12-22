@@ -12,7 +12,7 @@ This document describes the implementation of the core CRUD (Create, Read, Updat
 - Since H2 is not installed in the operating environment, local persistence is implemented using **SQLite** via Android's **Room ORM** architecture, saving persistent data in the local app database file `secure_vault.db`.
 
 ### Database Schemas
-The database contains two distinct schemas:
+The database (Room v2, with non-destructive `MIGRATION_1_2`) contains three distinct schemas:
 1. **Schema 1: Master Authentication Credentials (`app_auth`)**
    - `id: Int` (Primary Key, constrained to `id = 1` for single-user local deployment)
    - `password: String` (Persisted master application password)
@@ -24,6 +24,10 @@ The database contains two distinct schemas:
    - `content: String` (Note text content)
    - `is_private: Boolean` (Privacy flag: `false` for PublicNote, `true` for PrivateNote)
    - `password: String?` (Optional note-specific password for PrivateNote instances)
+
+3. **Schema 3: Application Settings (`app_settings`)**
+   - `id: Int` (Primary Key, constrained to `id = 1` single-row configuration)
+   - Stores biometric first-startup completion flag & preferences (`biometric_setup_completed`, `biometric_enabled`, `preferred_biometric_method`, `biometric_auto_prompt_on_login`, `biometric_for_private_notes`), screen-lock & haptic flags (`require_sign_in_on_screen_lock`, `enable_haptic_feedback`), per-trigger toggles, thread execution modes (`POLLING` / `INTERRUPT_DRIVEN`), polling interval, face-down calibration thresholds, and battery-protection policy (`disable_face_down_on_low_battery`, `low_battery_threshold_pct`).
 
 ---
 
@@ -133,12 +137,26 @@ The presentation layer is built with Jetpack Compose and Material 3, coordinated
     - Creates the Note domain object and saves it to SQLite with DB engine ID generation.
     - Back button & system gesture return to `MainScreen`.
 
+11. **`BiometricSetupScreen` (Category 11 — Phase 2)**
+    - Shown exclusively on first start-up when OS biometric methods are auto-detected.
+    - Lists detected biometric methods and enrollment state, plus a password-only/skip choice; persists preferences to `app_settings` and routes to `AppIntroductionScreen`.
+
+12. **`SettingsScreen` (Category 12 — Phase 2)**
+    - Accessible strictly after global login from `MainScreen`'s top bar (`VaultViewModel.openSettings()` enforces global authentication).
+    - Manages Device Admin screen-off permission, screen-lock & haptic behavior, trigger toggles, polling vs. interrupt thread modes, face-down sensor calibration, battery auto-disable threshold, and biometric preferences.
+
+*Note*: Every screen is wrapped in `VaultScreenScaffold`, anchoring a persistent **"Lock Screen"** button in the exact same bottom location across the entire app while automatically raising existing action buttons and FABs above it.
+
 ---
 
 ## 5. Verification & Test Suite
 
 Automated unit tests covering:
-- **`NoteModelTest`**: Abstract inheritance, preview formatting, truncation boundary conditions, password verification logic, conversion methods, `copyWith` immutability, and `equals`/`hashCode` symmetry between PublicNote and PrivateNote.
-- **`VaultRepositoryTest`**: CRUD operations, Schema 1 & Schema 2 persistence, DB engine ID generation, atomic `@Transaction` privacy transition replacing old note with engine-generated new note.
-- **`VaultViewModelTest`**: End-to-end screen transitions across all 10 screen categories, auth validation, draft retention when navigating between NoteCreationScreen and NotePrivacyScreen, safe unlock authentication checks, and reactive note operations.
-- **`VaultEdgeCasesTest`**: Boundary lengths (0 chars / empty preview, whitespace, 60 chars, 61 chars), preview mutation on content clearing, empty preview preservation across domain conversions and copies (44 passed tests), DB Entity serialization roundtrips, cascading privacy mutations, non-target note deletion isolation, and bidirectional back-routing for privacy settings.
+- **Phase 1 Suites (`NoteModelTest`, `VaultRepositoryTest`, `VaultViewModelTest`, `VaultEdgeCasesTest`)**: Note domain polymorphism/previews/immutability, SQLite schemas & atomic `@Transaction` privacy replacement, all 10 Phase 1 screen flows, and boundary conditions.
+- **Phase 2 Suites**:
+  - **`CommandAndLockTest`**: Command pattern execution, `MainThreadCommandInvoker` main-thread marshaling & thread-safe debounce, `SettingsRepository` persistence and value clamping.
+  - **`SessionLockManagerTest`**: Exhaustive 12-screen lock & exact session resumption matrix, hoisted `NoteEditScreen` / `NoteCreationScreen` draft preservation, credential box clearing (`lockEpoch`), global `LoginScreen` restart, double-lock safety, and `REAUTH_RESUME` Back-button guard.
+  - **`TriggerEngineTest`**: `AbstractScreenLockTrigger` `POLLING` and `INTERRUPT_DRIVEN` worker thread loops, `ProximityLockTrigger`, `ManualButtonLockTrigger`, and `ScreenLockTriggerOrchestrator` lifecycle & battery pause/resume.
+  - **`FaceDownDetectorTest`**: Synthetic gyroscope + accelerometer variation & proximity sensor fusion sequences, lying-in-bed & slow-roll & mid-air-jitter rejection, hardware requirement checks, and `BatteryPolicyGuard`.
+  - **`BiometricDetectorAndAuthTest`**: Startup hardware/enrollment mapping, first-startup-only setup routing, OS `BiometricPrompt` result handling (including post-lock exact resume and password fallback), and authenticator strength mapping.
+  - **`SettingsRepositoryAndViewModelTest`**: Exclusive post-login Settings access guard, live trigger reconfiguration via `ToggleTriggerCommand`/`UpdateSettingCommand`, and Room `MIGRATION_1_2` verification.

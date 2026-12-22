@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">SecureVault</string>
+    <string name="device_admin_label">SecureVault Screen Lock</string>
+    <string name="device_admin_description">Allows SecureVault to immediately turn off and lock the device screen when a screen-lock button or sensor trigger activates.</string>
 </resources>
