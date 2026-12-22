@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Persistence contract for [AppSettings] (Room Schema 3).
@@ -20,10 +22,13 @@ interface SettingsRepository {
 
 /**
  * Room-backed [SettingsRepository] implementation.
+ * Serializes read-modify-write mutations via [writeMutex] to prevent lost updates.
  */
 class DefaultSettingsRepository(
     private val settingsDao: SettingsDao
 ) : SettingsRepository {
+
+    private val writeMutex = Mutex()
 
     override fun getSettingsFlow(): Flow<AppSettings> {
         return settingsDao.getSettingsFlow().map { entity ->
@@ -36,14 +41,18 @@ class DefaultSettingsRepository(
     }
 
     override suspend fun saveSettings(settings: AppSettings) {
-        settingsDao.upsertSettings(SettingsEntity.fromDomain(settings))
+        writeMutex.withLock {
+            settingsDao.upsertSettings(SettingsEntity.fromDomain(settings))
+        }
     }
 
     override suspend fun updateSettings(transform: (AppSettings) -> AppSettings): AppSettings {
-        val current = getSettings()
-        val updated = transform(current)
-        saveSettings(updated)
-        return updated
+        return writeMutex.withLock {
+            val current = getSettings()
+            val updated = transform(current)
+            settingsDao.upsertSettings(SettingsEntity.fromDomain(updated))
+            updated
+        }
     }
 }
 
@@ -53,6 +62,7 @@ class DefaultSettingsRepository(
 class InMemorySettingsRepository(
     initialSettings: AppSettings = AppSettings()
 ) : SettingsRepository {
+    private val writeMutex = Mutex()
     private val state = MutableStateFlow(initialSettings)
 
     override fun getSettingsFlow(): Flow<AppSettings> = state.asStateFlow()
@@ -60,12 +70,16 @@ class InMemorySettingsRepository(
     override suspend fun getSettings(): AppSettings = state.value
 
     override suspend fun saveSettings(settings: AppSettings) {
-        state.value = settings
+        writeMutex.withLock {
+            state.value = settings
+        }
     }
 
     override suspend fun updateSettings(transform: (AppSettings) -> AppSettings): AppSettings {
-        val updated = transform(state.value)
-        state.value = updated
-        return updated
+        return writeMutex.withLock {
+            val updated = transform(state.value)
+            state.value = updated
+            updated
+        }
     }
 }

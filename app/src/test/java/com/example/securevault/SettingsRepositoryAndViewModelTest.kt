@@ -10,7 +10,9 @@ import com.example.securevault.command.MainThreadPoster
 import com.example.securevault.command.ScreenLockOutcome
 import com.example.securevault.command.ToggleTriggerCommand
 import com.example.securevault.command.UpdateSettingCommand
+import com.example.securevault.data.dao.SettingsDao
 import com.example.securevault.data.db.AppDatabase
+import com.example.securevault.data.entity.SettingsEntity
 import com.example.securevault.data.repository.DefaultSettingsRepository
 import com.example.securevault.data.repository.DefaultVaultRepository
 import com.example.securevault.lock.SessionLockManager
@@ -24,6 +26,12 @@ import com.example.securevault.viewmodel.AppScreen
 import com.example.securevault.viewmodel.VaultViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -174,5 +182,37 @@ class SettingsRepositoryAndViewModelTest {
     fun roomMigration1To2HasExpectedVersions() {
         assertEquals(1, AppDatabase.MIGRATION_1_2.startVersion)
         assertEquals(2, AppDatabase.MIGRATION_1_2.endVersion)
+    }
+
+    @Test
+    fun concurrentSettingsUpdatesPreserveAllMutationsWithoutLostUpdates() = runTest(testDispatcher) {
+        val slowDao = object : SettingsDao {
+            private val state = MutableStateFlow<SettingsEntity?>(null)
+            override fun getSettingsFlow(): Flow<SettingsEntity?> = state.asStateFlow()
+            override suspend fun getSettings(): SettingsEntity? {
+                delay(15)
+                return state.value
+            }
+            override suspend fun upsertSettings(settings: SettingsEntity) {
+                delay(15)
+                state.value = settings
+            }
+        }
+        val repo = DefaultSettingsRepository(slowDao)
+
+        val jobs = listOf(
+            async { repo.updateSettings { it.copy(proximityTriggerEnabled = true) } },
+            async { repo.updateSettings { it.copy(faceDownTriggerEnabled = true) } },
+            async { repo.updateSettings { it.copy(biometricEnabled = true, preferredBiometricMethod = BiometricMethod.FACE) } },
+            async { repo.updateSettings { it.copy(lowBatteryThresholdPct = 35) } }
+        )
+        jobs.awaitAll()
+
+        val finalSettings = repo.getSettings()
+        assertTrue(finalSettings.proximityTriggerEnabled)
+        assertTrue(finalSettings.faceDownTriggerEnabled)
+        assertTrue(finalSettings.biometricEnabled)
+        assertEquals(BiometricMethod.FACE, finalSettings.preferredBiometricMethod)
+        assertEquals(35, finalSettings.lowBatteryThresholdPct)
     }
 }

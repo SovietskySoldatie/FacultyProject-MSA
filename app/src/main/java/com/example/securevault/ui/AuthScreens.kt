@@ -1,14 +1,20 @@
 package com.example.securevault.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.securevault.ui.components.VaultScreenScaffold
 
 /**
@@ -35,8 +41,30 @@ fun LoginScreen(
 ) {
     var password by remember(lockEpoch) { mutableStateOf("") }
 
-    LaunchedEffect(lockEpoch, showBiometricButton, autoTriggerBiometrics) {
-        if (showBiometricButton && autoTriggerBiometrics) {
+    // Gate auto-prompt strictly on RESUMED + focused window so it never fires mid-screen-off
+    // and cleanly triggers once when the user wakes the phone onto LoginScreen.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    var isResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    var lastAutoPromptedEpoch by remember { mutableIntStateOf(-1) }
+
+    LaunchedEffect(lockEpoch, showBiometricButton, autoTriggerBiometrics, isResumed, isWindowFocused) {
+        if (showBiometricButton &&
+            autoTriggerBiometrics &&
+            isResumed &&
+            isWindowFocused &&
+            lastAutoPromptedEpoch != lockEpoch
+        ) {
+            lastAutoPromptedEpoch = lockEpoch
             onBiometricLogin()
         }
     }
@@ -55,6 +83,7 @@ fun LoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
@@ -155,6 +184,7 @@ fun ResetPasswordScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
@@ -239,6 +269,7 @@ fun SetPasswordScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally

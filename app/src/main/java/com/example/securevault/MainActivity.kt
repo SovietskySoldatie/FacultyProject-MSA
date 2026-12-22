@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.fragment.app.FragmentActivity
@@ -212,6 +213,7 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         isActivityStarted = true
         deviceAdminActiveState.value = deviceLockController.isDeviceAdminActive()
+        viewModel.refreshBiometricCapabilities(biometricDetector.detect())
         triggerOrchestrator.onAppStartOrScreenOn(viewModel.settings.value)
     }
 
@@ -286,7 +288,7 @@ fun VaultApp(
 
     val canUseBiometrics = appSettings.biometricEnabled &&
         appSettings.preferredBiometricMethod != BiometricMethod.NONE &&
-        (biometricReport?.hasEnrolledBiometrics ?: true)
+        (biometricReport?.isMethodEnrolled(appSettings.preferredBiometricMethod) ?: true)
 
     val loginError by viewModel.loginError.collectAsState()
     val resetPasswordError by viewModel.resetPasswordError.collectAsState()
@@ -401,7 +403,7 @@ fun VaultApp(
                     onLockScreen = onManualLockScreen
                 )
             } else {
-                viewModel.navigateTo(AppScreen.MAIN)
+                LaunchedEffect(Unit) { viewModel.navigateTo(AppScreen.MAIN) }
             }
         }
 
@@ -425,7 +427,7 @@ fun VaultApp(
                     onLockScreen = onManualLockScreen
                 )
             } else {
-                viewModel.navigateTo(AppScreen.MAIN)
+                LaunchedEffect(Unit) { viewModel.navigateTo(AppScreen.MAIN) }
             }
         }
 
@@ -490,7 +492,7 @@ fun VaultApp(
                     onLockScreen = onManualLockScreen
                 )
             } else {
-                viewModel.navigateTo(AppScreen.APP_INTRODUCTION)
+                LaunchedEffect(Unit) { viewModel.navigateTo(AppScreen.APP_INTRODUCTION) }
             }
         }
 

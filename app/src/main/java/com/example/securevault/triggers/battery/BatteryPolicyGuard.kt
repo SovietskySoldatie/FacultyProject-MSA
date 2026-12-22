@@ -92,6 +92,7 @@ class BatteryStateBroadcastReceiver(
 
     override fun onReceive(context: Context?, intent: Intent?) {
         when (intent?.action) {
+            Intent.ACTION_BATTERY_CHANGED,
             Intent.ACTION_BATTERY_LOW,
             Intent.ACTION_BATTERY_OKAY,
             Intent.ACTION_POWER_CONNECTED,
@@ -102,6 +103,7 @@ class BatteryStateBroadcastReceiver(
 
     fun register(context: Context) {
         val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_BATTERY_LOW)
             addAction(Intent.ACTION_BATTERY_OKAY)
             addAction(Intent.ACTION_POWER_CONNECTED)
