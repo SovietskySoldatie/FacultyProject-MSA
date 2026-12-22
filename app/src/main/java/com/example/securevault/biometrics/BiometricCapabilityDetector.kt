@@ -17,6 +17,18 @@ data class BiometricDetectionReport(
 ) {
     val hasAnyBiometricHardware: Boolean
         get() = availableMethods.isNotEmpty()
+
+    /**
+     * Returns true iff [method] can actually authenticate using its required OS authenticator strength.
+     */
+    fun isMethodEnrolled(method: BiometricMethod): Boolean {
+        if (method == BiometricMethod.NONE) return false
+        return if (method.requiresStrongAuthenticator) {
+            canAuthenticateStrong
+        } else {
+            canAuthenticateStrong || canAuthenticateWeak
+        }
+    }
 }
 
 /**
@@ -80,12 +92,12 @@ class AndroidBiometricCapabilityDetector(
 
             val methods = mutableListOf<BiometricCapabilityInfo>()
 
-            if (hasFingerprintFeature && anyHardware) {
+            if (hasFingerprintFeature && strongHardwarePresent) {
                 methods.add(
                     BiometricCapabilityInfo(
                         method = BiometricMethod.FINGERPRINT,
                         isHardwarePresent = true,
-                        isEnrolled = strongReady || weakReady
+                        isEnrolled = strongReady
                     )
                 )
             }
@@ -98,12 +110,12 @@ class AndroidBiometricCapabilityDetector(
                     )
                 )
             }
-            if (hasIrisFeature && anyHardware) {
+            if (hasIrisFeature && strongHardwarePresent) {
                 methods.add(
                     BiometricCapabilityInfo(
                         method = BiometricMethod.IRIS,
                         isHardwarePresent = true,
-                        isEnrolled = strongReady || weakReady
+                        isEnrolled = strongReady
                     )
                 )
             }

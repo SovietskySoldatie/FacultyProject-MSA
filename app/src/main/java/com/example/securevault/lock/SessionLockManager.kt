@@ -141,15 +141,16 @@ class SessionLockManager {
      * returns [pendingResumeScreen] if resuming after screen-lock, otherwise [AppScreen.MAIN].
      */
     fun onGlobalAuthSucceeded(): AppScreen {
-        _isGloballyAuthenticated.value = true
         val resumeTarget = if (_loginMode.value == LoginMode.REAUTH_RESUME) {
             _pendingResumeScreen.value
         } else {
             null
         }
+        val destination = resumeTarget ?: AppScreen.MAIN
+        _isGloballyAuthenticated.value = (destination != AppScreen.APP_INTRODUCTION)
         _pendingResumeScreen.value = null
         _loginMode.value = LoginMode.NORMAL
-        return resumeTarget ?: AppScreen.MAIN
+        return destination
     }
 
     /**

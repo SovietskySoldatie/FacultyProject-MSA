@@ -250,6 +250,14 @@ open class VaultViewModel(
     // --- Biometrics Startup Detection & OS Bio API Result Handling (Phase 2 Step 3) ---
 
     /**
+     * Refreshes the auto-detected biometric capability report (e.g. when returning from Android
+     * Settings after enrolling biometrics) without re-triggering first-startup navigation.
+     */
+    fun refreshBiometricCapabilities(report: BiometricDetectionReport) {
+        _biometricDetectionReport.value = report
+    }
+
+    /**
      * Evaluates auto-detected biometric capabilities at startup.
      * Presents [AppScreen.BIOMETRIC_SETUP] ONLY on first start-up when biometric methods
      * are available on the device.
