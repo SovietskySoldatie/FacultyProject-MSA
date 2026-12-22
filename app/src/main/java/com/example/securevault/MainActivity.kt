@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -24,6 +25,8 @@ import com.example.securevault.command.LockTriggerSource
 import com.example.securevault.command.MainThreadCommandInvoker
 import com.example.securevault.command.ScreenLockCommand
 import com.example.securevault.command.ScreenLockOutcome
+import com.example.securevault.command.ToggleTriggerCommand
+import com.example.securevault.command.UpdateSettingCommand
 import com.example.securevault.lock.AndroidDeviceScreenLockController
 import com.example.securevault.lock.AndroidHapticFeedbackController
 import com.example.securevault.lock.DeviceScreenLockController
@@ -33,6 +36,7 @@ import com.example.securevault.lock.ScreenStateBroadcastReceiver
 import com.example.securevault.model.PrivateNote
 import com.example.securevault.triggers.ScreenLockTriggerOrchestrator
 import com.example.securevault.triggers.ScreenLockTriggerRegistry
+import com.example.securevault.triggers.TriggerRuntimeStatus
 import com.example.securevault.triggers.battery.AndroidBatteryStateProvider
 import com.example.securevault.triggers.battery.BatteryPolicyGuard
 import com.example.securevault.triggers.battery.BatteryStateBroadcastReceiver
@@ -44,6 +48,7 @@ import com.example.securevault.ui.*
 import com.example.securevault.ui.theme.SecureVaultTheme
 import com.example.securevault.viewmodel.AppScreen
 import com.example.securevault.viewmodel.VaultViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -63,6 +68,15 @@ class MainActivity : FragmentActivity() {
     private lateinit var biometricAuthService: BiometricAuthService
 
     private var isActivityStarted: Boolean = false
+    private val deviceAdminActiveState = MutableStateFlow(false)
+
+    private val deviceAdminLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (::deviceLockController.isInitialized) {
+            deviceAdminActiveState.value = deviceLockController.isDeviceAdminActive()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +88,7 @@ class MainActivity : FragmentActivity() {
         )
 
         deviceLockController = AndroidDeviceScreenLockController(this)
+        deviceAdminActiveState.value = deviceLockController.isDeviceAdminActive()
         hapticController = AndroidHapticFeedbackController(
             context = this,
             isEnabledProvider = { viewModel.settings.value.enableHapticFeedback }
@@ -142,8 +157,16 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         setContent {
             SecureVaultTheme {
+                val isDeviceAdminActive by deviceAdminActiveState.collectAsState()
+                val triggerStatuses by triggerOrchestrator.triggerStatuses.collectAsState()
+
                 VaultApp(
                     viewModel = viewModel,
+                    isDeviceAdminActive = isDeviceAdminActive,
+                    triggerStatuses = triggerStatuses,
+                    onRequestDeviceAdmin = {
+                        deviceAdminLauncher.launch(deviceLockController.createEnableAdminIntent())
+                    },
                     onManualLockScreen = {
                         manualButtonTrigger.onButtonClicked()
                     },
@@ -188,6 +211,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
+        deviceAdminActiveState.value = deviceLockController.isDeviceAdminActive()
         triggerOrchestrator.onAppStartOrScreenOn(viewModel.settings.value)
     }
 
@@ -242,6 +266,9 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun VaultApp(
     viewModel: VaultViewModel,
+    isDeviceAdminActive: Boolean = false,
+    triggerStatuses: List<TriggerRuntimeStatus> = emptyList(),
+    onRequestDeviceAdmin: () -> Unit = {},
     onManualLockScreen: () -> Unit = { viewModel.onScreenLocked(LockTriggerSource.MANUAL_BUTTON) },
     onGlobalBiometricAuth: () -> Unit = {},
     onNoteBiometricAuth: (noteTitle: String) -> Unit = {},
@@ -333,6 +360,7 @@ fun VaultApp(
                 onAccessNote = { note -> viewModel.accessNote(note) },
                 onCreateNote = { viewModel.openNoteCreation() },
                 onExit = { viewModel.navigateTo(AppScreen.APP_INTRODUCTION) },
+                onOpenSettings = { viewModel.openSettings() },
                 onLockScreen = onManualLockScreen
             )
         }
@@ -466,9 +494,34 @@ fun VaultApp(
             }
         }
 
-        // Screen 12 placeholder routed safely until SettingsScreen branch is merged
+        // Screen 12: SettingsScreen (accessible strictly after global login from MainScreen)
         AppScreen.SETTINGS -> {
-            viewModel.navigateTo(AppScreen.MAIN)
+            BackHandler { viewModel.navigateTo(AppScreen.MAIN) }
+            SettingsScreen(
+                settings = appSettings,
+                isDeviceAdminActive = isDeviceAdminActive,
+                triggerStatuses = triggerStatuses,
+                biometricReport = biometricReport,
+                onRequestDeviceAdmin = onRequestDeviceAdmin,
+                onUpdateSetting = { key, transform ->
+                    UpdateSettingCommand(key) {
+                        viewModel.updateSettings(transform)
+                    }.execute()
+                },
+                onToggleTrigger = { triggerId, enabled ->
+                    ToggleTriggerCommand(triggerId, enabled) { id, isEnabled ->
+                        viewModel.updateSettings { current ->
+                            when (id) {
+                                ProximityLockTrigger.ID -> current.copy(proximityTriggerEnabled = isEnabled)
+                                FaceDownLockTrigger.ID -> current.copy(faceDownTriggerEnabled = isEnabled)
+                                else -> current
+                            }
+                        }
+                    }.execute()
+                },
+                onBack = { viewModel.navigateTo(AppScreen.MAIN) },
+                onLockScreen = onManualLockScreen
+            )
         }
     }
 }
