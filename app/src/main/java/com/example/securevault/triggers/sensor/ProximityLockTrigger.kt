@@ -9,6 +9,7 @@ import com.example.securevault.triggers.AbstractScreenLockTrigger
 import com.example.securevault.triggers.TriggerExecutionMode
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Step 2a(ii): Screen-lock trigger activated when the device's proximity sensor reports
@@ -46,8 +47,7 @@ class ProximityLockTrigger(
     private val wasNearOnLastCheck = AtomicBoolean(false)
     private val startedAtMs = AtomicLong(0L)
 
-    @Volatile
-    private var activeListener: SensorSampleListener? = null
+    private val activeListener = AtomicReference<SensorSampleListener?>(null)
 
     override fun isHardwareSupported(): Boolean {
         return sensorProvider.hasSensor(Sensor.TYPE_PROXIMITY)
@@ -71,13 +71,12 @@ class ProximityLockTrigger(
                 }
             }
         }
-        activeListener = listener
+        activeListener.getAndSet(listener)?.let { sensorProvider.unregisterListener(it) }
         sensorProvider.registerListener(Sensor.TYPE_PROXIMITY, SensorManager.SENSOR_DELAY_NORMAL, listener)
     }
 
     override fun onStopPolling() {
-        activeListener?.let { sensorProvider.unregisterListener(it) }
-        activeListener = null
+        activeListener.getAndSet(null)?.let { sensorProvider.unregisterListener(it) }
         isCurrentlyNear.set(false)
     }
 
@@ -121,13 +120,12 @@ class ProximityLockTrigger(
                 }
             }
         }
-        activeListener = listener
+        activeListener.getAndSet(listener)?.let { sensorProvider.unregisterListener(it) }
         sensorProvider.registerListener(Sensor.TYPE_PROXIMITY, SensorManager.SENSOR_DELAY_NORMAL, listener)
     }
 
     override fun unregisterInterrupt() {
-        activeListener?.let { sensorProvider.unregisterListener(it) }
-        activeListener = null
+        activeListener.getAndSet(null)?.let { sensorProvider.unregisterListener(it) }
         isCurrentlyNear.set(false)
     }
 

@@ -8,6 +8,7 @@ import com.example.securevault.model.AppSettings
 import com.example.securevault.triggers.AbstractScreenLockTrigger
 import com.example.securevault.triggers.TriggerExecutionMode
 import com.example.securevault.triggers.battery.BatteryPolicyGuard
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Step 2a(iii): Face-Down screen-lock trigger combining [FaceDownDetector]
@@ -40,8 +41,7 @@ class FaceDownLockTrigger(
     override val executionMode: TriggerExecutionMode
         get() = currentSettings.faceDownExecutionMode
 
-    @Volatile
-    private var activeListener: SensorSampleListener? = null
+    private val activeListener = AtomicReference<SensorSampleListener?>(null)
 
     init {
         applyDetectorConfig(initialSettings)
@@ -97,6 +97,7 @@ class FaceDownLockTrigger(
     }
 
     private fun registerSensors(onTriggered: (() -> Unit)?) {
+        val evaluateImmediately = onTriggered != null
         val proxMaxRange = sensorProvider.getMaximumRange(Sensor.TYPE_PROXIMITY)
         val proxThreshold = if (proxMaxRange > 0f) {
             minOf(proxMaxRange, ProximityLockTrigger.NEAR_THRESHOLD_CM)
@@ -114,7 +115,8 @@ class FaceDownLockTrigger(
                             sample.values[0],
                             sample.values[1],
                             sample.values[2],
-                            sample.timestampMs
+                            sample.timestampMs,
+                            evaluateImmediately = evaluateImmediately
                         )
                     } else false
                 }
@@ -124,7 +126,8 @@ class FaceDownLockTrigger(
                             sample.values[0],
                             sample.values[1],
                             sample.values[2],
-                            sample.timestampMs
+                            sample.timestampMs,
+                            evaluateImmediately = evaluateImmediately
                         )
                     } else false
                 }
@@ -132,7 +135,8 @@ class FaceDownLockTrigger(
                     if (sample.values.isNotEmpty()) {
                         detector.onProximitySample(
                             isNear = sample.values[0] < proxThreshold,
-                            timestampMs = sample.timestampMs
+                            timestampMs = sample.timestampMs,
+                            evaluateImmediately = evaluateImmediately
                         )
                     } else false
                 }
@@ -144,7 +148,9 @@ class FaceDownLockTrigger(
             }
         }
 
-        activeListener = listener
+        activeListener.getAndSet(listener)?.let { previous ->
+            sensorProvider.unregisterListener(previous)
+        }
         sensorProvider.registerListener(Sensor.TYPE_GYROSCOPE, SensorManager.SENSOR_DELAY_GAME, listener)
         if (sensorProvider.hasSensor(Sensor.TYPE_ACCELEROMETER)) {
             sensorProvider.registerListener(Sensor.TYPE_ACCELEROMETER, SensorManager.SENSOR_DELAY_GAME, listener)
@@ -155,8 +161,7 @@ class FaceDownLockTrigger(
     }
 
     private fun unregisterSensors() {
-        activeListener?.let { sensorProvider.unregisterListener(it) }
-        activeListener = null
+        activeListener.getAndSet(null)?.let { sensorProvider.unregisterListener(it) }
     }
 
     companion object {

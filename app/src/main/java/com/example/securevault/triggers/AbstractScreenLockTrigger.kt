@@ -27,6 +27,7 @@ abstract class AbstractScreenLockTrigger(
 
     private val running = AtomicBoolean(false)
     private val lastTriggerTimestampMs = AtomicLong(Long.MIN_VALUE / 2)
+    private val runGeneration = AtomicLong(0L)
 
     @Volatile
     private var workerThread: Thread? = null
@@ -41,6 +42,7 @@ abstract class AbstractScreenLockTrigger(
             if (!isHardwareSupported()) return
             if (running.get()) return
 
+            runGeneration.incrementAndGet()
             running.set(true)
             interruptStopLatch = CountDownLatch(1)
             val thread = Thread(this, "VaultTrigger-$id").apply {
@@ -82,16 +84,27 @@ abstract class AbstractScreenLockTrigger(
      * Worker thread entry point implementing the two execution modes.
      */
     final override fun run() {
-        when (executionMode) {
-            TriggerExecutionMode.POLLING -> runPollingLoop()
-            TriggerExecutionMode.INTERRUPT_DRIVEN -> runInterruptDrivenLoop()
+        val myGeneration: Long
+        val myLatch: CountDownLatch
+        val mode: TriggerExecutionMode
+        synchronized(lifecycleLock) {
+            if (!running.get() || workerThread !== Thread.currentThread()) {
+                return
+            }
+            myGeneration = runGeneration.get()
+            myLatch = interruptStopLatch ?: CountDownLatch(1)
+            mode = executionMode
+        }
+        when (mode) {
+            TriggerExecutionMode.POLLING -> runPollingLoop(myGeneration)
+            TriggerExecutionMode.INTERRUPT_DRIVEN -> runInterruptDrivenLoop(myGeneration, myLatch)
         }
     }
 
-    private fun runPollingLoop() {
+    private fun runPollingLoop(myGeneration: Long) {
         onStartPolling()
         try {
-            while (running.get() && !Thread.currentThread().isInterrupted) {
+            while (running.get() && runGeneration.get() == myGeneration && !Thread.currentThread().isInterrupted) {
                 if (pollConditionMet()) {
                     triggerScreenLock()
                 }
@@ -101,20 +114,26 @@ abstract class AbstractScreenLockTrigger(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
-            onStopPolling()
-            running.set(false)
+            synchronized(lifecycleLock) {
+                if (runGeneration.get() == myGeneration) {
+                    onStopPolling()
+                    running.set(false)
+                    if (workerThread === Thread.currentThread()) {
+                        workerThread = null
+                    }
+                }
+            }
         }
     }
 
-    private fun runInterruptDrivenLoop() {
-        val latch = interruptStopLatch ?: CountDownLatch(1)
+    private fun runInterruptDrivenLoop(myGeneration: Long, latch: CountDownLatch) {
         registerInterrupt {
-            if (running.get()) {
+            if (running.get() && runGeneration.get() == myGeneration) {
                 triggerScreenLock()
             }
         }
         try {
-            while (running.get() && !Thread.currentThread().isInterrupted) {
+            while (running.get() && runGeneration.get() == myGeneration && !Thread.currentThread().isInterrupted) {
                 if (latch.await(250L, TimeUnit.MILLISECONDS)) {
                     break
                 }
@@ -122,8 +141,15 @@ abstract class AbstractScreenLockTrigger(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         } finally {
-            unregisterInterrupt()
-            running.set(false)
+            synchronized(lifecycleLock) {
+                if (runGeneration.get() == myGeneration) {
+                    unregisterInterrupt()
+                    running.set(false)
+                    if (workerThread === Thread.currentThread()) {
+                        workerThread = null
+                    }
+                }
+            }
         }
     }
 

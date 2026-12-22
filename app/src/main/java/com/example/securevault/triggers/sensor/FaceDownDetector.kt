@@ -59,7 +59,13 @@ class FaceDownDetector(
     private var isProximityNear: Boolean = false
 
     @Synchronized
-    fun onGyroscopeSample(wx: Float, wy: Float, wz: Float, timestampMs: Long): Boolean {
+    fun onGyroscopeSample(
+        wx: Float,
+        wy: Float,
+        wz: Float,
+        timestampMs: Long,
+        evaluateImmediately: Boolean = true
+    ): Boolean {
         val cfg = config
         val prevTs = lastGyroTimestampMs
         lastGyroTimestampMs = timestampMs
@@ -94,11 +100,17 @@ class FaceDownDetector(
             lastFlipArmedMs = timestampMs
         }
 
-        return evaluateInternal(timestampMs)
+        return if (evaluateImmediately) evaluateInternal(timestampMs) else false
     }
 
     @Synchronized
-    fun onAccelerometerSample(ax: Float, ay: Float, az: Float, timestampMs: Long): Boolean {
+    fun onAccelerometerSample(
+        ax: Float,
+        ay: Float,
+        az: Float,
+        timestampMs: Long,
+        evaluateImmediately: Boolean = true
+    ): Boolean {
         val cfg = config
         latestAz = az
 
@@ -130,13 +142,17 @@ class FaceDownDetector(
             }
         }
 
-        return evaluateInternal(timestampMs)
+        return if (evaluateImmediately) evaluateInternal(timestampMs) else false
     }
 
     @Synchronized
-    fun onProximitySample(isNear: Boolean, timestampMs: Long): Boolean {
+    fun onProximitySample(
+        isNear: Boolean,
+        timestampMs: Long,
+        evaluateImmediately: Boolean = true
+    ): Boolean {
         isProximityNear = isNear
-        return evaluateInternal(timestampMs)
+        return if (evaluateImmediately) evaluateInternal(timestampMs) else false
     }
 
     @Synchronized
@@ -184,20 +200,30 @@ class FaceDownDetector(
         // Must be inverted (face-down) right now
         if (latestAz > cfg.faceDownGravityZThreshold) return false
 
-        // Collect all delta samples after the motion spike that fall within the stillness window
-        val stillnessStartCutoff = nowMs - cfg.stillnessDurationMs
-        val recentSamples = accelDeltaWindow.filter {
-            it.timestampMs > lastMotionSpikeMs && it.timestampMs >= stillnessStartCutoff
-        }
-        if (recentSamples.size < 3) return false
+        if (accelDeltaWindow.isEmpty()) return false
 
-        val spanMs = recentSamples.last().timestampMs - recentSamples.first().timestampMs
-        if (spanMs < cfg.stillnessDurationMs) return false
+        // Latest sample must be recent (rejects stale buffers from well before nowMs)
+        val latestSample = accelDeltaWindow.last()
+        if (nowMs - latestSample.timestampMs > cfg.flipArmDurationMs) return false
 
-        // All samples in the settlement window must exhibit flat stillness and inverted Z
-        return recentSamples.all {
-            it.deltaMagnitude <= cfg.stillnessMaxDeltaThreshold &&
-                it.az <= cfg.faceDownGravityZThreshold
+        // Walk backwards from the most recent sample to measure the contiguous quiet inverted tail
+        // strictly after the motion variation spike. This works reliably for arbitrary sensor
+        // sampling rates/jitter and for asynchronous polling evaluation.
+        var quietCount = 0
+        var firstQuietTs = latestSample.timestampMs
+        for (i in accelDeltaWindow.lastIndex downTo 0) {
+            val sample = accelDeltaWindow[i]
+            if (sample.timestampMs <= lastMotionSpikeMs) break
+            val isQuietInverted = sample.deltaMagnitude <= cfg.stillnessMaxDeltaThreshold &&
+                sample.az <= cfg.faceDownGravityZThreshold
+            if (!isQuietInverted) break
+            quietCount++
+            firstQuietTs = sample.timestampMs
         }
+
+        if (quietCount < 3) return false
+
+        val quietSpanMs = latestSample.timestampMs - firstQuietTs
+        return quietSpanMs >= cfg.stillnessDurationMs
     }
 }
