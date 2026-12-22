@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.example.securevault.model.Note
 import com.example.securevault.model.PrivateNote
 import com.example.securevault.model.PublicNote
+import com.example.securevault.ui.components.VaultScreenScaffold
 
 /**
  * Screen 5: MainScreen
@@ -33,9 +34,10 @@ fun MainScreen(
     notes: List<Note>,
     onAccessNote: (Note) -> Unit,
     onCreateNote: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    onLockScreen: () -> Unit = {}
 ) {
-    Scaffold(
+    VaultScreenScaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Vault Notes") },
@@ -50,7 +52,8 @@ fun MainScreen(
             FloatingActionButton(onClick = onCreateNote) {
                 Text("+", style = MaterialTheme.typography.titleLarge)
             }
-        }
+        },
+        onLockScreen = onLockScreen
     ) { innerPadding ->
         if (notes.isEmpty()) {
             Box(
