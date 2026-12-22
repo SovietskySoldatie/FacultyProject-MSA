@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.securevault.ui.components.VaultScreenScaffold
 
 /**
  * Screen 1: AppIntroductionScreen
@@ -25,14 +26,16 @@ fun AppIntroductionScreen(
     isPasswordSet: Boolean,
     onNavigateToSetPassword: () -> Unit,
     onNavigateToLogin: () -> Unit,
-    onNavigateToResetPassword: () -> Unit
+    onNavigateToResetPassword: () -> Unit,
+    onLockScreen: () -> Unit = {}
 ) {
-    Scaffold(
+    VaultScreenScaffold(
         topBar = {
             TopAppBar(
                 title = { Text("SecureVault") }
             )
-        }
+        },
+        onLockScreen = onLockScreen
     ) { innerPadding ->
         Column(
             modifier = Modifier

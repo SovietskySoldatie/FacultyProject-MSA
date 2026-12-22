@@ -14,14 +14,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.securevault.model.Note
 import com.example.securevault.model.PrivateNote
+import com.example.securevault.ui.components.VaultScreenScaffold
 
 /**
  * Screen 6: NoteLoginScreen
  *
- * Requirements:
- * "The 6th category (NoteLoginScreen) will have 1 textbox for the password insert.
- * On match, It redirects to that Note's NoteMainScreen. On fail, it prints a message.
- * Also has a back button."
+ * Password box is cleared upon screen-lock via [lockEpoch].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -29,16 +27,19 @@ fun NoteLoginScreen(
     noteTitle: String,
     errorMessage: String?,
     onUnlock: (password: String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    lockEpoch: Int = 0,
+    onLockScreen: () -> Unit = {}
 ) {
-    var password by remember(noteTitle) { mutableStateOf("") }
+    var password by remember(noteTitle, lockEpoch) { mutableStateOf("") }
 
-    Scaffold(
+    VaultScreenScaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Unlock Note") }
             )
-        }
+        },
+        onLockScreen = onLockScreen
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -102,11 +103,6 @@ fun NoteLoginScreen(
 
 /**
  * Screen 7: NoteMainScreen
- *
- * Requirements:
- * "The 7th category (NoteMainScreen) will show the Note's title at the top and the text below it.
- * The page has 3 buttons: a back button (back to MainScreen), an edit button (redirects to NoteEditScreen),
- * a privacy button (redirects to NotePrivacyScreen),a delete button."
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,14 +111,16 @@ fun NoteMainScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onPrivacy: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onLockScreen: () -> Unit = {}
 ) {
-    Scaffold(
+    VaultScreenScaffold(
         topBar = {
             TopAppBar(
                 title = { Text("View Note") }
             )
-        }
+        },
+        onLockScreen = onLockScreen
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -130,7 +128,6 @@ fun NoteMainScreen(
                 .padding(innerPadding)
                 .padding(16.dp)
         ) {
-            // Note's title at the top
             Text(
                 text = note.title,
                 style = MaterialTheme.typography.headlineMedium,
@@ -139,7 +136,6 @@ fun NoteMainScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Privacy indicator
             Text(
                 text = if (note.isPrivate()) "Status: Private Note (Protected)" else "Status: Public Note",
                 style = MaterialTheme.typography.labelMedium,
@@ -148,7 +144,6 @@ fun NoteMainScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-            // Note's text below it
             Text(
                 text = note.content,
                 style = MaterialTheme.typography.bodyLarge,
@@ -160,7 +155,6 @@ fun NoteMainScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Action Buttons: top-left Edit, top-right Privacy, bottom-left Back, bottom-right Delete
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -209,26 +203,26 @@ fun NoteMainScreen(
 /**
  * Screen 8: NoteEditScreen
  *
- * Requirements:
- * "The 8th category (NoteEditScreen) will allow the edit of the title and the content
- * (check the example, I do not remember how I did it then)."
+ * Uses hoisted draft title and content so unsaved edits are preserved across
+ * screen-lock and global re-authentication.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteEditScreen(
-    initialNote: Note,
+    draftTitle: String,
+    draftContent: String,
+    onDraftChange: (title: String, content: String) -> Unit,
     onSave: (newTitle: String, newContent: String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onLockScreen: () -> Unit = {}
 ) {
-    var title by remember(initialNote.id) { mutableStateOf(initialNote.title) }
-    var content by remember(initialNote.id) { mutableStateOf(initialNote.content) }
-
-    Scaffold(
+    VaultScreenScaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Edit Note") }
             )
-        }
+        },
+        onLockScreen = onLockScreen
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -237,8 +231,8 @@ fun NoteEditScreen(
                 .padding(16.dp)
         ) {
             OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
+                value = draftTitle,
+                onValueChange = { onDraftChange(it, draftContent) },
                 label = { Text("Title") },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -246,8 +240,8 @@ fun NoteEditScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
+                value = draftContent,
+                onValueChange = { onDraftChange(draftTitle, it) },
                 label = { Text("Content") },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -270,7 +264,7 @@ fun NoteEditScreen(
                 }
 
                 Button(
-                    onClick = { onSave(title, content) },
+                    onClick = { onSave(draftTitle, draftContent) },
                     modifier = Modifier
                         .weight(1f)
                         .padding(start = 8.dp)
@@ -285,12 +279,8 @@ fun NoteEditScreen(
 /**
  * Screen 9: NotePrivacyScreen
  *
- * Requirements:
- * "The 9th category (NotePrivacyScreen) will show the current privacy options for the note
- * (at the moment, it prints a password textbox with the password and the possibility to change it).
- * If the password textbox is left empty, the Note's privacy status is changed to public.
- * If a password is chnaged, it will be updated in the Model (from MVC) and, if needed, the Note's privacy status
- * is changed to public. These changes happen only when pressing the save button. Also a back button."
+ * Pre-populates existing password when opened normally; clears password box
+ * when resumed after a screen-lock ([clearedByLock] / [lockEpoch]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -299,16 +289,22 @@ fun NotePrivacyScreen(
     initialPassword: String,
     isCurrentlyPrivate: Boolean,
     onSavePrivacy: (passwordInput: String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    lockEpoch: Int = 0,
+    clearedByLock: Boolean = false,
+    onLockScreen: () -> Unit = {}
 ) {
-    var passwordInput by remember(initialPassword) { mutableStateOf(initialPassword) }
+    var passwordInput by remember(initialPassword, lockEpoch, clearedByLock) {
+        mutableStateOf(if (clearedByLock) "" else initialPassword)
+    }
 
-    Scaffold(
+    VaultScreenScaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Note Privacy Settings") }
             )
-        }
+        },
+        onLockScreen = onLockScreen
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -380,7 +376,10 @@ fun NotePrivacyScreen(
 fun NotePrivacyScreen(
     note: Note,
     onSavePrivacy: (passwordInput: String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    lockEpoch: Int = 0,
+    clearedByLock: Boolean = false,
+    onLockScreen: () -> Unit = {}
 ) {
     val currentPassword = (note as? PrivateNote)?.password ?: ""
     NotePrivacyScreen(
@@ -388,16 +387,15 @@ fun NotePrivacyScreen(
         initialPassword = currentPassword,
         isCurrentlyPrivate = note.isPrivate(),
         onSavePrivacy = onSavePrivacy,
-        onBack = onBack
+        onBack = onBack,
+        lockEpoch = lockEpoch,
+        clearedByLock = clearedByLock,
+        onLockScreen = onLockScreen
     )
 }
 
 /**
  * Screen 10: NoteCreationScreen
- *
- * Requirements:
- * "The 10th category (NoteCreationScreen) is basically identical to the NoteEditScreen,
- * only it creates a Note object and adds it to the DB (including the NotePrivacyScreen link)."
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -408,23 +406,18 @@ fun NoteCreationScreen(
     onDraftChange: (title: String, content: String) -> Unit,
     onOpenPrivacyScreen: (title: String, content: String) -> Unit,
     onCreateNote: (title: String, content: String, isPrivate: Boolean, password: String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onLockScreen: () -> Unit = {}
 ) {
-    var title by remember(draftTitle) { mutableStateOf(draftTitle) }
-    var content by remember(draftContent) { mutableStateOf(draftContent) }
-
-    LaunchedEffect(title, content) {
-        onDraftChange(title, content)
-    }
-
     val isPrivate = privacyPassword.isNotBlank()
 
-    Scaffold(
+    VaultScreenScaffold(
         topBar = {
             TopAppBar(
                 title = { Text("New Note") }
             )
-        }
+        },
+        onLockScreen = onLockScreen
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -433,15 +426,14 @@ fun NoteCreationScreen(
                 .padding(16.dp)
         ) {
             OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
+                value = draftTitle,
+                onValueChange = { onDraftChange(it, draftContent) },
                 label = { Text("Title") },
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Link to NotePrivacyScreen (Screen 9)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
@@ -463,7 +455,7 @@ fun NoteCreationScreen(
                         text = if (isPrivate) "Privacy: Private (Password set)" else "Privacy: Public (No password)",
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    TextButton(onClick = { onOpenPrivacyScreen(title, content) }) {
+                    TextButton(onClick = { onOpenPrivacyScreen(draftTitle, draftContent) }) {
                         Text("Privacy Settings")
                     }
                 }
@@ -472,8 +464,8 @@ fun NoteCreationScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
+                value = draftContent,
+                onValueChange = { onDraftChange(draftTitle, it) },
                 label = { Text("Content") },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -497,11 +489,11 @@ fun NoteCreationScreen(
 
                 Button(
                     onClick = {
-                        if (title.isNotBlank()) {
-                            onCreateNote(title, content, isPrivate, privacyPassword)
+                        if (draftTitle.isNotBlank()) {
+                            onCreateNote(draftTitle, draftContent, isPrivate, privacyPassword)
                         }
                     },
-                    enabled = title.isNotBlank(),
+                    enabled = draftTitle.isNotBlank(),
                     modifier = Modifier
                         .weight(1f)
                         .padding(start = 8.dp)
