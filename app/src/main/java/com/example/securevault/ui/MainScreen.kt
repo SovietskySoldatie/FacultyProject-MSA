@@ -35,6 +35,7 @@ fun MainScreen(
     onAccessNote: (Note) -> Unit,
     onCreateNote: () -> Unit,
     onExit: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onLockScreen: () -> Unit = {}
 ) {
     VaultScreenScaffold(
@@ -44,6 +45,11 @@ fun MainScreen(
                 navigationIcon = {
                     TextButton(onClick = onExit) {
                         Text("Exit", fontWeight = FontWeight.Bold)
+                    }
+                },
+                actions = {
+                    TextButton(onClick = onOpenSettings) {
+                        Text("Settings", fontWeight = FontWeight.Bold)
                     }
                 }
             )
