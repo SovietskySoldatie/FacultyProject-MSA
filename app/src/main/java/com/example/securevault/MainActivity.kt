@@ -3,7 +3,6 @@ package com.example.securevault
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,7 +10,14 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.example.securevault.biometrics.AndroidBiometricAuthService
+import com.example.securevault.biometrics.AndroidBiometricCapabilityDetector
+import com.example.securevault.biometrics.BiometricAuthService
+import com.example.securevault.biometrics.BiometricCapabilityDetector
+import com.example.securevault.biometrics.BiometricMethod
+import com.example.securevault.command.AuthenticateWithBiometricsCommand
 import com.example.securevault.command.AuthenticateWithPasswordCommand
 import com.example.securevault.command.LockScreenCommand
 import com.example.securevault.command.LockTriggerSource
@@ -40,7 +46,7 @@ import com.example.securevault.viewmodel.AppScreen
 import com.example.securevault.viewmodel.VaultViewModel
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: VaultViewModel by viewModels()
 
@@ -53,6 +59,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var batteryPolicyGuard: BatteryPolicyGuard
     private lateinit var manualButtonTrigger: ManualButtonLockTrigger
     private lateinit var triggerOrchestrator: ScreenLockTriggerOrchestrator
+    private lateinit var biometricDetector: BiometricCapabilityDetector
+    private lateinit var biometricAuthService: BiometricAuthService
 
     private var isActivityStarted: Boolean = false
 
@@ -73,6 +81,12 @@ class MainActivity : ComponentActivity() {
         commandInvoker = MainThreadCommandInvoker()
         sensorProvider = AndroidSensorProvider(this)
         batteryPolicyGuard = BatteryPolicyGuard(AndroidBatteryStateProvider(this))
+        biometricDetector = AndroidBiometricCapabilityDetector(this)
+        biometricAuthService = AndroidBiometricAuthService(this)
+
+        // Auto-detect device biometric methods at startup (shows BiometricSetupScreen on first run only)
+        val detectionReport = biometricDetector.detect()
+        viewModel.evaluateStartupBiometrics(detectionReport)
 
         manualButtonTrigger = ManualButtonLockTrigger(
             lockCommand = createLockCommand(LockTriggerSource.MANUAL_BUTTON),
@@ -132,6 +146,36 @@ class MainActivity : ComponentActivity() {
                     viewModel = viewModel,
                     onManualLockScreen = {
                         manualButtonTrigger.onButtonClicked()
+                    },
+                    onGlobalBiometricAuth = {
+                        val method = viewModel.settings.value.preferredBiometricMethod
+                        AuthenticateWithBiometricsCommand {
+                            biometricAuthService.authenticate(
+                                title = "SecureVault Sign-In",
+                                subtitle = "Authenticate with ${method.displayName}",
+                                method = method
+                            ) { result ->
+                                viewModel.handleGlobalBiometricResult(
+                                    result = result,
+                                    onErrorFeedback = { hapticController.vibrateAuthErrorPulse() }
+                                )
+                            }
+                        }.execute()
+                    },
+                    onNoteBiometricAuth = { noteTitle ->
+                        val method = viewModel.settings.value.preferredBiometricMethod
+                        AuthenticateWithBiometricsCommand {
+                            biometricAuthService.authenticate(
+                                title = "Unlock Private Note",
+                                subtitle = "Authenticate to open \"$noteTitle\"",
+                                method = method
+                            ) { result ->
+                                viewModel.handleNoteBiometricResult(
+                                    result = result,
+                                    onErrorFeedback = { hapticController.vibrateAuthErrorPulse() }
+                                )
+                            }
+                        }.execute()
                     },
                     onAuthErrorFeedback = {
                         hapticController.vibrateAuthErrorPulse()
@@ -199,6 +243,8 @@ class MainActivity : ComponentActivity() {
 fun VaultApp(
     viewModel: VaultViewModel,
     onManualLockScreen: () -> Unit = { viewModel.onScreenLocked(LockTriggerSource.MANUAL_BUTTON) },
+    onGlobalBiometricAuth: () -> Unit = {},
+    onNoteBiometricAuth: (noteTitle: String) -> Unit = {},
     onAuthErrorFeedback: () -> Unit = {}
 ) {
     val isPasswordSet by viewModel.isPasswordSet.collectAsState()
@@ -208,6 +254,12 @@ fun VaultApp(
     val lockEpoch by viewModel.lockEpoch.collectAsState()
     val loginMode by viewModel.loginMode.collectAsState()
     val notePrivacyClearedByLock by viewModel.notePrivacyPasswordClearedByLock.collectAsState()
+    val appSettings by viewModel.settings.collectAsState()
+    val biometricReport by viewModel.biometricDetectionReport.collectAsState()
+
+    val canUseBiometrics = appSettings.biometricEnabled &&
+        appSettings.preferredBiometricMethod != BiometricMethod.NONE &&
+        (biometricReport?.hasEnrolledBiometrics ?: true)
 
     val loginError by viewModel.loginError.collectAsState()
     val resetPasswordError by viewModel.resetPasswordError.collectAsState()
@@ -239,6 +291,10 @@ fun VaultApp(
                 onBack = { viewModel.onLoginBackPressed() },
                 lockEpoch = lockEpoch,
                 isReauthResume = loginMode == LoginMode.REAUTH_RESUME,
+                showBiometricButton = canUseBiometrics,
+                biometricMethodLabel = appSettings.preferredBiometricMethod.displayName,
+                autoTriggerBiometrics = appSettings.biometricAutoPromptOnLogin,
+                onBiometricLogin = onGlobalBiometricAuth,
                 onLockScreen = onManualLockScreen
             )
         }
@@ -285,8 +341,9 @@ fun VaultApp(
         AppScreen.NOTE_LOGIN -> {
             BackHandler { viewModel.navigateTo(AppScreen.MAIN) }
             val note = activeNote
+            val title = note?.title ?: "Note"
             NoteLoginScreen(
-                noteTitle = note?.title ?: "Note",
+                noteTitle = title,
                 errorMessage = noteLoginError,
                 onUnlock = { passwordCandidate ->
                     AuthenticateWithPasswordCommand(passwordCandidate) { candidate ->
@@ -295,6 +352,9 @@ fun VaultApp(
                 },
                 onBack = { viewModel.navigateTo(AppScreen.MAIN) },
                 lockEpoch = lockEpoch,
+                showBiometricButton = canUseBiometrics && appSettings.biometricForPrivateNotes,
+                biometricMethodLabel = appSettings.preferredBiometricMethod.displayName,
+                onBiometricUnlock = { onNoteBiometricAuth(title) },
                 onLockScreen = onManualLockScreen
             )
         }
@@ -391,11 +451,22 @@ fun VaultApp(
             )
         }
 
-        // Screen 11 & 12 placeholders routed safely until dedicated UI branches are merged
+        // Screen 11: BiometricSetupScreen (first start-up only)
         AppScreen.BIOMETRIC_SETUP -> {
-            viewModel.navigateTo(AppScreen.APP_INTRODUCTION)
+            val report = biometricReport
+            if (report != null && report.hasAnyBiometricHardware) {
+                BiometricSetupScreen(
+                    detectionReport = report,
+                    onConfirmSelection = { method -> viewModel.completeBiometricSetup(method) },
+                    onSkip = { viewModel.completeBiometricSetup(BiometricMethod.NONE) },
+                    onLockScreen = onManualLockScreen
+                )
+            } else {
+                viewModel.navigateTo(AppScreen.APP_INTRODUCTION)
+            }
         }
 
+        // Screen 12 placeholder routed safely until SettingsScreen branch is merged
         AppScreen.SETTINGS -> {
             viewModel.navigateTo(AppScreen.MAIN)
         }
