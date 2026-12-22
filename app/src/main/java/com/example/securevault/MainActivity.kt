@@ -11,6 +11,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.lifecycleScope
 import com.example.securevault.command.AuthenticateWithPasswordCommand
 import com.example.securevault.command.LockScreenCommand
 import com.example.securevault.command.LockTriggerSource
@@ -24,10 +25,20 @@ import com.example.securevault.lock.HapticFeedbackController
 import com.example.securevault.lock.LoginMode
 import com.example.securevault.lock.ScreenStateBroadcastReceiver
 import com.example.securevault.model.PrivateNote
+import com.example.securevault.triggers.ScreenLockTriggerOrchestrator
+import com.example.securevault.triggers.ScreenLockTriggerRegistry
+import com.example.securevault.triggers.battery.AndroidBatteryStateProvider
+import com.example.securevault.triggers.battery.BatteryPolicyGuard
+import com.example.securevault.triggers.battery.BatteryStateBroadcastReceiver
+import com.example.securevault.triggers.sensor.AndroidSensorProvider
+import com.example.securevault.triggers.sensor.FaceDownLockTrigger
+import com.example.securevault.triggers.sensor.ProximityLockTrigger
+import com.example.securevault.triggers.ui.ManualButtonLockTrigger
 import com.example.securevault.ui.*
 import com.example.securevault.ui.theme.SecureVaultTheme
 import com.example.securevault.viewmodel.AppScreen
 import com.example.securevault.viewmodel.VaultViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -37,6 +48,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var hapticController: HapticFeedbackController
     private lateinit var commandInvoker: MainThreadCommandInvoker
     private lateinit var screenStateReceiver: ScreenStateBroadcastReceiver
+    private lateinit var batteryStateReceiver: BatteryStateBroadcastReceiver
+    private lateinit var sensorProvider: AndroidSensorProvider
+    private lateinit var batteryPolicyGuard: BatteryPolicyGuard
+    private lateinit var manualButtonTrigger: ManualButtonLockTrigger
+    private lateinit var triggerOrchestrator: ScreenLockTriggerOrchestrator
+
+    private var isActivityStarted: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,17 +71,59 @@ class MainActivity : ComponentActivity() {
             isEnabledProvider = { viewModel.settings.value.enableHapticFeedback }
         )
         commandInvoker = MainThreadCommandInvoker()
+        sensorProvider = AndroidSensorProvider(this)
+        batteryPolicyGuard = BatteryPolicyGuard(AndroidBatteryStateProvider(this))
+
+        manualButtonTrigger = ManualButtonLockTrigger(
+            lockCommand = createLockCommand(LockTriggerSource.MANUAL_BUTTON),
+            commandInvoker = commandInvoker
+        )
+        val proximityTrigger = ProximityLockTrigger(
+            sensorProvider = sensorProvider,
+            lockCommand = createLockCommand(LockTriggerSource.PROXIMITY_SENSOR),
+            commandInvoker = commandInvoker
+        )
+        val faceDownTrigger = FaceDownLockTrigger(
+            sensorProvider = sensorProvider,
+            batteryPolicyGuard = batteryPolicyGuard,
+            lockCommand = createLockCommand(LockTriggerSource.FACE_DOWN_SENSOR),
+            commandInvoker = commandInvoker
+        )
+
+        val triggerRegistry = ScreenLockTriggerRegistry(
+            listOf(manualButtonTrigger, proximityTrigger, faceDownTrigger)
+        )
+        triggerOrchestrator = ScreenLockTriggerOrchestrator(
+            registry = triggerRegistry,
+            batteryPolicyGuard = batteryPolicyGuard
+        )
+
+        lifecycleScope.launch {
+            viewModel.settings.collect { latestSettings ->
+                triggerOrchestrator.onSettingsChanged(latestSettings)
+            }
+        }
 
         screenStateReceiver = ScreenStateBroadcastReceiver(
             onScreenOff = {
-                // User power-button or OS screen-off: enforce session lock & clear password inputs
+                triggerOrchestrator.onScreenOffOrBackground()
                 viewModel.onScreenLocked(LockTriggerSource.OS_SCREEN_OFF)
             },
             onScreenOn = {
                 commandInvoker.resetLockDebounce()
+                if (isActivityStarted) {
+                    triggerOrchestrator.onAppStartOrScreenOn(viewModel.settings.value)
+                }
             }
         )
         screenStateReceiver.register(this)
+
+        batteryStateReceiver = BatteryStateBroadcastReceiver(
+            onBatteryStateChanged = {
+                triggerOrchestrator.onBatteryStateChanged()
+            }
+        )
+        batteryStateReceiver.register(this)
 
         enableEdgeToEdge()
         setContent {
@@ -71,7 +131,7 @@ class MainActivity : ComponentActivity() {
                 VaultApp(
                     viewModel = viewModel,
                     onManualLockScreen = {
-                        dispatchScreenLock(LockTriggerSource.MANUAL_BUTTON)
+                        manualButtonTrigger.onButtonClicked()
                     },
                     onAuthErrorFeedback = {
                         hapticController.vibrateAuthErrorPulse()
@@ -81,9 +141,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        isActivityStarted = true
+        triggerOrchestrator.onAppStartOrScreenOn(viewModel.settings.value)
+    }
+
+    override fun onStop() {
+        isActivityStarted = false
+        triggerOrchestrator.onScreenOffOrBackground()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        if (::triggerOrchestrator.isInitialized) {
+            triggerOrchestrator.onScreenOffOrBackground()
+        }
         if (::screenStateReceiver.isInitialized) {
             screenStateReceiver.unregister(this)
+        }
+        if (::batteryStateReceiver.isInitialized) {
+            batteryStateReceiver.unregister(this)
+        }
+        if (::sensorProvider.isInitialized) {
+            sensorProvider.release()
         }
         super.onDestroy()
     }
@@ -111,10 +192,6 @@ class MainActivity : ComponentActivity() {
                 outcome
             }
         )
-    }
-
-    private fun dispatchScreenLock(source: LockTriggerSource) {
-        commandInvoker.dispatch(createLockCommand(source))
     }
 }
 
