@@ -5,6 +5,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -149,16 +153,21 @@ fun SettingsScreen(
 
                     if (settings.proximityExecutionMode == TriggerExecutionMode.POLLING) {
                         Spacer(modifier = Modifier.height(8.dp))
+                        var proxPollSlider by remember(settings.proximityPollIntervalMs) {
+                            mutableFloatStateOf(settings.proximityPollIntervalMs.toFloat())
+                        }
+                        val snappedPollMs = ((proxPollSlider / 50f).roundToInt() * 50L).coerceIn(50L, 1000L)
                         Text(
-                            text = "Proximity Poll Interval: ${settings.proximityPollIntervalMs} ms",
+                            text = "Proximity Poll Interval: $snappedPollMs ms",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Slider(
-                            value = settings.proximityPollIntervalMs.toFloat(),
-                            onValueChange = { value ->
-                                val rounded = (value / 50f).roundToInt() * 50L
+                            value = proxPollSlider,
+                            onValueChange = { proxPollSlider = it },
+                            onValueChangeFinished = {
+                                val finalMs = ((proxPollSlider / 50f).roundToInt() * 50L).coerceIn(50L, 1000L)
                                 onUpdateSetting("proximity_poll_interval_ms") {
-                                    it.copy(proximityPollIntervalMs = rounded.coerceIn(50L, 1000L))
+                                    it.copy(proximityPollIntervalMs = finalMs)
                                 }
                             },
                             valueRange = 50f..1000f
@@ -227,30 +236,40 @@ fun SettingsScreen(
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
+                    var flipAngleSlider by remember(settings.faceDownFlipAngleDeg) {
+                        mutableFloatStateOf(settings.faceDownFlipAngleDeg)
+                    }
                     Text(
-                        text = "Flip Rotation Threshold: ${settings.faceDownFlipAngleDeg.roundToInt()}°",
+                        text = "Flip Rotation Threshold: ${flipAngleSlider.roundToInt()}°",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Slider(
-                        value = settings.faceDownFlipAngleDeg,
-                        onValueChange = { deg ->
+                        value = flipAngleSlider,
+                        onValueChange = { flipAngleSlider = it },
+                        onValueChangeFinished = {
+                            val finalDeg = flipAngleSlider.roundToInt().toFloat()
                             onUpdateSetting("face_down_flip_angle_deg") {
-                                it.copy(faceDownFlipAngleDeg = deg.roundToInt().toFloat())
+                                it.copy(faceDownFlipAngleDeg = finalDeg)
                             }
                         },
                         valueRange = 90f..160f
                     )
 
+                    var accelVarSlider by remember(settings.faceDownAccelVariationThreshold) {
+                        mutableFloatStateOf(settings.faceDownAccelVariationThreshold)
+                    }
+                    val snappedAccelVar = (accelVarSlider * 10f).roundToInt() / 10f
                     Text(
-                        text = "Accelerometer Variation Sensitivity: ${"%.1f".format(settings.faceDownAccelVariationThreshold)} m/s²",
+                        text = "Accelerometer Variation Sensitivity: ${"%.1f".format(snappedAccelVar)} m/s²",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Slider(
-                        value = settings.faceDownAccelVariationThreshold,
-                        onValueChange = { threshold ->
-                            val snapped = (threshold * 10f).roundToInt() / 10f
+                        value = accelVarSlider,
+                        onValueChange = { accelVarSlider = it },
+                        onValueChangeFinished = {
+                            val finalThresh = (accelVarSlider * 10f).roundToInt() / 10f
                             onUpdateSetting("face_down_accel_variation_threshold") {
-                                it.copy(faceDownAccelVariationThreshold = snapped)
+                                it.copy(faceDownAccelVariationThreshold = finalThresh)
                             }
                         },
                         valueRange = 1.0f..5.0f
@@ -273,15 +292,20 @@ fun SettingsScreen(
 
                 if (settings.disableFaceDownOnLowBattery) {
                     Spacer(modifier = Modifier.height(6.dp))
+                    var batteryThresholdSlider by remember(settings.lowBatteryThresholdPct) {
+                        mutableFloatStateOf(settings.lowBatteryThresholdPct.toFloat())
+                    }
                     Text(
-                        text = "Low Battery Pause Threshold: ${settings.lowBatteryThresholdPct}%",
+                        text = "Low Battery Pause Threshold: ${batteryThresholdSlider.roundToInt()}%",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Slider(
-                        value = settings.lowBatteryThresholdPct.toFloat(),
-                        onValueChange = { pct ->
+                        value = batteryThresholdSlider,
+                        onValueChange = { batteryThresholdSlider = it },
+                        onValueChangeFinished = {
+                            val finalPct = batteryThresholdSlider.roundToInt().coerceIn(10, 40)
                             onUpdateSetting("low_battery_threshold_pct") {
-                                it.copy(lowBatteryThresholdPct = pct.roundToInt().coerceIn(10, 40))
+                                it.copy(lowBatteryThresholdPct = finalPct)
                             }
                         },
                         valueRange = 10f..40f
