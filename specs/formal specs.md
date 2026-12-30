@@ -22,7 +22,7 @@
 
 ## 3. Screen-Locking, Extensible Triggers & Sensor Subsystem
 * 3.1 Screen-Locking Measures & Exact Session Resumption
-  * 3.1.1 The system shall provide a unified screen-lock action (following the Command design pattern) that immediately activates device screen-lock (shutting off the device screen via Android `DevicePolicyManager.lockNow()`, with secure app-level lock fallback if Device Admin permission is not yet granted).
+  * 3.1.1 The system shall provide a unified screen-lock action (following the Command design pattern) that immediately activates device screen-lock, preferring Android `AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN` (API 28+) so OS Fingerprint/Face unlock remains available upon screen wake, with legacy `DevicePolicyManager.lockNow()` and app-level lock fallbacks.
   * 3.1.2 After any screen-lock (whether triggered by the user/OS power button or by an in-app trigger), the application shall require global sign-in using the general `LoginScreen`, and upon successful authentication shall resume activity from the exact screen and state where it left off (preserving active note, unsaved note edits/drafts, and navigation context).
   * 3.1.3 Exception for sign-in / credential screens upon screen-lock: entered passwords in text boxes (`NoteLoginScreen`, `ResetPasswordScreen`, `SetPasswordScreen`, `NotePrivacyScreen`) shall be cleared/deleted; when locked while already on the global `LoginScreen`, the screen shall be restarted cleanly.
 * 3.2 Extensible Trigger Architecture & Threading Model
@@ -55,7 +55,9 @@
 * 6.1 View Layer Hierarchy
   * 6.1.1 The interface shall consist of the Phase 1 core screens (`AppIntroductionScreen`, `LoginScreen`, `ResetPasswordScreen`, `SetPasswordScreen`, `MainScreen`, `NoteLoginScreen`, `NoteMainScreen`, `NoteEditScreen`, `NotePrivacyScreen`, `NoteCreationScreen`), plus Phase 2 screens: `BiometricSetupScreen` (first start-up only) and `SettingsScreen`.
   * 6.1.2 Every screen shall expose a persistent Screen-Lock button anchored at the exact same location at the bottom of the screen (raising other controls/buttons above it).
-  * 6.1.3 The `SettingsScreen` shall be accessible **exclusively after global login from `MainScreen`**, and shall provide controls for all user-configurable preferences (Device Admin screen-lock permission, lock/resume and haptic behavior, per-trigger toggles, polling vs. interrupt execution modes, sensor sensitivity calibration, battery-usage auto-disable thresholds, and biometric login preferences).
+  * 6.1.3 The `SettingsScreen` shall be accessible **exclusively after global login from `MainScreen`**, organized into **User Settings** (biometric login preferences, Accessibility screen-lock permission, lock/resume and haptic behavior, automatic trigger toggles, low-battery auto-disable) followed by **Debug Settings** (debug builds only: trigger thread modes, sensor fusion calibration, live sensor/worker diagnostics, and legacy Device Admin fallback).
+  * 6.1.4 On `NoteCreationScreen`, the Note Title shall remain statically pinned at the top above a scrollable area whose top dynamic Privacy section displays the privacy status with the "Privacy Settings" link underneath it.
+  * 6.1.5 Release builds shall enforce `WindowManager.LayoutParams.FLAG_SECURE` to prevent screenshot and Recents thumbnail leakage while keeping debuggable builds visible for IDE debugging.
 * 6.2 Platform Interoperability & Privacy
   * 6.2.1 The system targets modern mobile operating systems (current active implementation: Android via Kotlin & Jetpack Compose).
   * 6.2.2 Biometric verification shall occur strictly inside OS secure enclaves via the platform Biometric API without app-level access to raw biometric data.

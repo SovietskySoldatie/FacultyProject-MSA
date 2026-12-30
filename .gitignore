@@ -1,4 +1,4 @@
-# Built application files
+# Built application & binary artifacts
 *.apk
 *.aab
 *.ap_
@@ -6,6 +6,8 @@
 *.class
 *.ear
 *.war
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
 
 # Gradle & Kotlin
 .gradle/
@@ -14,8 +16,7 @@ build/
 **/build/
 local.properties
 gradle-app.setting
-!gradle-wrapper.jar
-!gradle-wrapper.properties
+!gradle/wrapper/gradle-wrapper.properties
 
 # Android Studio / IntelliJ IDEA
 *.iml
@@ -33,14 +34,21 @@ captures/
 *.swo
 *~
 
-# Signing keys & secrets
+# Local database, signing keys & secrets
+*.db
+*.db-shm
+*.db-wal
 *.jks
 *.keystore
+*.p12
 
-# Logs, dumps & profiling
+# Logs, dumps, temp & backup files
 *.log
 *.hprof
 hs_err_pid*
+*.tmp
+*.bak
+*.orig
 
 # OS generated files
 .DS_Store

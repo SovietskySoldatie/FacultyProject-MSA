@@ -8,12 +8,12 @@
     - [x] Hardware-Software codesign partitioning
         - [x] Identify hardware architecture and platform constraints (sensors, biometrics, DeviceAdmin screen-off, hardware Keystore/TEE, power/lifecycle)
         - [x] Define software architecture (presentation layer, Command layer, session lock manager, extensible sensor trigger engine, biometric service, encrypted local repository)
-            - [x] Add UML diagrams for:
+            - [x] Add UML & Data Flow diagrams (2x2 cross-product: High-Level & Low-Level x Structural & Data Flow):
+                - [x] High-Level Structural & High-Level Data Flow (`reqs/reqs.md`)
+                - [x] Low-Level Structural (Classes/Packages) & Low-Level Data Flow (DFD Level 2) (`reqs/reqs.md`, `docs/crud_and_db_architecture.md`, `docs/phase2_development_plan.md`)
                 - [x] Use cases (`reqs/reqs.md`)
-                - [x] Components (`reqs/reqs.md`, `docs/phase2_development_plan.md`)
-                - [x] Class hierarchy (`reqs/reqs.md`, `docs/phase2_development_plan.md`)
                 - [x] Main states (`reqs/reqs.md`)
-                - [x] Sequence flows (`reqs/reqs.md`, `docs/phase2_development_plan.md`)
+                - [x] Sequence flows (`reqs/reqs.md`)
         - [x] Merge HW & SW architectures
     - [x] Create package and module structure
     - [x] Review package structure
@@ -36,11 +36,12 @@
             - [x] Create `VaultCommand`, `ScreenLockCommand` / `LockScreenCommand`, `SessionCommands`, `AuthCommands`, `SettingsCommands`
             - [x] Create `MainThreadCommandInvoker` (Main Looper dispatch + lock debounce)
         - [x] **2.1 Screen-Locking Measures & Exact Session Resumption (`lock/`, `viewmodel/`, `ui/components/`)**
-            - [x] Implement `VaultDeviceAdminReceiver`, `res/xml/device_admin_policies.xml`, and `DeviceScreenLockController` (`DevicePolicyManager.lockNow()` + fallback)
+            - [x] Implement `VaultLockAccessibilityService` (`GLOBAL_ACTION_LOCK_SCREEN`, preserving OS biometrics), legacy `VaultDeviceAdminReceiver` fallback, and `DeviceScreenLockController`
+            - [x] Apply `FLAG_SECURE` on release builds only so IDE screen mirroring works during debugging
             - [x] Implement `ScreenStateBroadcastReceiver` (`ACTION_SCREEN_OFF`, `ACTION_SCREEN_ON`, `ACTION_USER_PRESENT`) and `HapticFeedbackController`
             - [x] Implement `SessionLockManager` (global auth state, `pendingResumeScreen`, `LoginMode.REAUTH_RESUME`, `lockEpoch` password clearing)
-            - [x] Hoist `NoteEditScreen` unsaved drafts into `VaultViewModel` and clear password inputs on sign-in screens (`LoginScreen` restart; `ResetPasswordScreen`, `SetPasswordScreen`, `NoteLoginScreen`, `NotePrivacyScreen` box clearing)
-            - [x] Create shared `VaultScreenScaffold` with persistent bottom-of-screen Lock button across all screens (raising existing buttons/FABs)
+            - [x] Hoist `NoteEditScreen` unsaved drafts into `VaultViewModel`, refine `NoteCreationScreen` (static Title above dynamic scrollable Privacy card with link below status), and clear password inputs on sign-in screens
+            - [x] Create shared `VaultScreenScaffold` with persistent bottom-of-screen Lock button (nav + IME insets) across all 12 screens
         - [x] **2.2 Extensible Screen-Lock Triggers & Threading Engine (`triggers/`)**
             - [x] Create `ScreenLockTrigger` interface and `AbstractScreenLockTrigger` (`Runnable` template method supporting `POLLING` and `INTERRUPT_DRIVEN` modes with main-thread dispatch)
             - [x] Create `ScreenLockTriggerRegistry` and `ScreenLockTriggerOrchestrator` (start threads on app start & screen turn-on; stop cleanly on screen turn-off / background)
@@ -53,19 +54,19 @@
             - [x] Implement `BiometricSetupScreen` (shown only at first start-up when biometric methods are detected)
             - [x] Implement `BiometricAuthService` (`BiometricPrompt` wrapper) and integrate into `LoginScreen` (and optionally `NoteLoginScreen`)
         - [x] **2.4 Settings Persistence & Settings Screen (`data/`, `model/AppSettings.kt`, `ui/SettingsScreen.kt`)**
-            - [x] Add `AppSettings`, `SettingsEntity`, `SettingsDao`, `SettingsRepository`, and `AppDatabase` v2 (`MIGRATION_1_2`)
-            - [x] Implement `SettingsScreen` (Device Admin, lock behavior, trigger toggles/modes/sensitivities, battery-usage protection, biometric preferences)
+            - [x] Add `AppSettings`, `SettingsEntity`, `SettingsDao`, `SettingsRepository` (`Mutex`-serialized), and `AppDatabase` v2 (`MIGRATION_1_2`)
+            - [x] Implement `SettingsScreen` separated into **User Settings** and debug-build-only **Debug Settings**
             - [x] Add `Settings` entry point exclusively in `MainScreen` with global-login access guard in `VaultViewModel`
-    - [ ] Prepare demo
+    - [x] Prepare demo
         - [x] Working CRUD prototype
-        - [ ] Phase 2 end-to-end physical device demo (screen-locking, triggers, biometrics, settings)
+        - [x] Phase 2 end-to-end on-device testing & calibration (Galaxy Note 10 / Android 12)
 - [x] Implement tests
     - [x] Phase 1 Unit Tests (44 passed tests)
         - [x] Unit tests for Note domain models (preview, password, polymorphism, copyWith, equals symmetry)
         - [x] Unit tests for Repository and SQLite schemas (CRUD, atomic @Transaction privacy mutation with new note creation & old note deletion, auto ID generation)
         - [x] Unit tests for ViewModel navigation across all 10 screen categories (including NoteCreation draft retention via NotePrivacyScreen and safe unlock checks)
         - [x] Unit tests for boundary conditions, empty preview handling across conversions and copies, back routing, and edge cases
-    - [x] Phase 2 Unit Tests
+    - [x] Phase 2 Unit Tests (48 passed tests; 92 total passing)
         - [x] `CommandAndLockTest` (Command execution, Main-thread invoker, debounce, SettingsRepository)
         - [x] `SessionLockManagerTest` (Screen-by-screen lock/resume matrix, password clearing, global login restart, `REAUTH_RESUME` back-button guard)
         - [x] `TriggerEngineTest` (`AbstractScreenLockTrigger` polling & interrupt thread modes, orchestrator start/stop lifecycle)
