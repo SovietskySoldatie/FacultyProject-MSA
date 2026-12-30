@@ -362,4 +362,71 @@ class TriggerEngineTest {
         trigger.stop()
         assertEquals(0, sensorProvider.listenerCount(Sensor.TYPE_PROXIMITY))
     }
+
+    @Test
+    fun proximityTriggerDetectsVendorFiveOverEightCmNearValuesInBothModes() {
+        // Several Samsung sensors report maxRange = 8.0 cm with NEAR = 5.0 cm and FAR = 8.0 cm
+        assertTrue(ProximityLockTrigger.isNearDistance(distanceCm = 5.0f, maxRange = 8.0f))
+        assertTrue(ProximityLockTrigger.isNearDistance(distanceCm = 0.0f, maxRange = 8.0f))
+        assertFalse(ProximityLockTrigger.isNearDistance(distanceCm = 8.0f, maxRange = 8.0f))
+        assertTrue(ProximityLockTrigger.isNearDistance(distanceCm = 0.0f, maxRange = 5.0f))
+        assertFalse(ProximityLockTrigger.isNearDistance(distanceCm = 5.0f, maxRange = 5.0f))
+
+        val samsungSensorProvider = FakeSensorProvider(
+            maxRanges = mapOf(Sensor.TYPE_PROXIMITY to 8.0f)
+        )
+        val invoker = MainThreadCommandInvoker(MainThreadPoster { it() }, lockDebounceMs = 0L)
+
+        // 1. Interrupt mode with 5.0 / 8.0 NEAR reading
+        val irqLatch = CountDownLatch(1)
+        val irqCmd = LockScreenCommand(
+            source = LockTriggerSource.PROXIMITY_SENSOR,
+            onSessionLock = { irqLatch.countDown() },
+            onDeviceScreenOff = { ScreenLockOutcome.HARDWARE_SCREEN_OFF }
+        )
+        val irqTrigger = ProximityLockTrigger(
+            sensorProvider = samsungSensorProvider,
+            lockCommand = irqCmd,
+            commandInvoker = invoker,
+            initialMode = TriggerExecutionMode.INTERRUPT_DRIVEN,
+            armingDelayMs = 0L,
+            minCooldownMs = 0L
+        )
+        irqTrigger.start()
+        val deadline1 = System.currentTimeMillis() + 1000L
+        while (samsungSensorProvider.listenerCount(Sensor.TYPE_PROXIMITY) == 0 && System.currentTimeMillis() < deadline1) {
+            Thread.sleep(10)
+        }
+        samsungSensorProvider.emit(Sensor.TYPE_PROXIMITY, floatArrayOf(8.0f))
+        samsungSensorProvider.emit(Sensor.TYPE_PROXIMITY, floatArrayOf(5.0f))
+        assertTrue("Interrupt mode must trigger on 5.0cm NEAR for 8.0cm range sensor", irqLatch.await(2, TimeUnit.SECONDS))
+        irqTrigger.stop()
+
+        // 2. Polling mode catching a brief NEAR -> FAR pulse between poll intervals
+        val pollLatch = CountDownLatch(1)
+        val pollCmd = LockScreenCommand(
+            source = LockTriggerSource.PROXIMITY_SENSOR,
+            onSessionLock = { pollLatch.countDown() },
+            onDeviceScreenOff = { ScreenLockOutcome.HARDWARE_SCREEN_OFF }
+        )
+        val pollTrigger = ProximityLockTrigger(
+            sensorProvider = samsungSensorProvider,
+            lockCommand = pollCmd,
+            commandInvoker = invoker,
+            initialMode = TriggerExecutionMode.POLLING,
+            initialPollIntervalMs = 80L,
+            armingDelayMs = 0L,
+            minCooldownMs = 0L
+        )
+        pollTrigger.start()
+        val deadline2 = System.currentTimeMillis() + 1000L
+        while (samsungSensorProvider.listenerCount(Sensor.TYPE_PROXIMITY) == 0 && System.currentTimeMillis() < deadline2) {
+            Thread.sleep(10)
+        }
+        samsungSensorProvider.emit(Sensor.TYPE_PROXIMITY, floatArrayOf(8.0f))
+        samsungSensorProvider.emit(Sensor.TYPE_PROXIMITY, floatArrayOf(5.0f))
+        samsungSensorProvider.emit(Sensor.TYPE_PROXIMITY, floatArrayOf(8.0f))
+        assertTrue("Polling mode must catch brief 5.0cm NEAR pulse", pollLatch.await(2, TimeUnit.SECONDS))
+        pollTrigger.stop()
+    }
 }

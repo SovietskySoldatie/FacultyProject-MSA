@@ -43,6 +43,7 @@ abstract class AbstractScreenLockTrigger(
             if (running.get()) return
 
             runGeneration.incrementAndGet()
+            resetCooldown()
             running.set(true)
             interruptStopLatch = CountDownLatch(1)
             val thread = Thread(this, "VaultTrigger-$id").apply {
