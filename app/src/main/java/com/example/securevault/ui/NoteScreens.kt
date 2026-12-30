@@ -1,6 +1,5 @@
 package com.example.securevault.ui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -417,7 +416,7 @@ fun NotePrivacyScreen(
 /**
  * Screen 10: NoteCreationScreen
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteCreationScreen(
     draftTitle: String,
@@ -445,17 +444,28 @@ fun NoteCreationScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
+            // Static Note Title pinned at the top above the scrollable privacy & content area
+            OutlinedTextField(
+                value = draftTitle,
+                onValueChange = { onDraftChange(it, draftContent) },
+                label = { Text("Title") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                val minContentHeight = (maxHeight - 88.dp).coerceAtLeast(240.dp)
+                val minContentHeight = maxHeight.coerceAtLeast(240.dp)
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Dynamic privacy section at the top: scrolls out of view when scrolling down
+                    // Dynamic privacy section at the top of the scroll area (disappears on scroll)
                     item(key = "privacy_section") {
                         Card(
                             modifier = Modifier
@@ -493,27 +503,7 @@ fun NoteCreationScreen(
                         }
                     }
 
-                    // Static/sticky note title: stays pinned at top even after scrolling past privacy section
-                    stickyHeader(key = "note_title_header") {
-                        Surface(
-                            color = MaterialTheme.colorScheme.background,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = draftTitle,
-                                onValueChange = { onDraftChange(it, draftContent) },
-                                label = { Text("Title") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                            )
-                        }
-                    }
-
-                    // Scrollable note content below the static title
+                    // Scrollable note content below the privacy section
                     item(key = "note_content") {
                         OutlinedTextField(
                             value = draftContent,
