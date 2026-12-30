@@ -43,6 +43,7 @@ fun interface SensorSampleListener {
 interface SensorProvider {
     fun hasSensor(sensorType: Int): Boolean
     fun getMaximumRange(sensorType: Int): Float
+    fun getSensorName(sensorType: Int): String? = null
     fun registerListener(
         sensorType: Int,
         samplingPeriodUs: Int = SensorManager.SENSOR_DELAY_UI,
@@ -54,7 +55,7 @@ interface SensorProvider {
 
 /**
  * Android implementation delivering hardware sensor interrupts on a dedicated background
- * [HandlerThread] rather than the main UI thread.
+ * [HandlerThread] with zero FIFO batching latency (`maxReportLatencyUs = 0`).
  */
 class AndroidSensorProvider(
     context: Context
@@ -68,12 +69,36 @@ class AndroidSensorProvider(
 
     private val activeListeners = ConcurrentHashMap<SensorSampleListener, MutableList<SensorEventListener>>()
 
+    /**
+     * Resolves the best hardware sensor for [sensorType].
+     * For [Sensor.TYPE_PROXIMITY], prefers the non-wake-up proximity sensor when available
+     * because the app monitors proximity strictly while the screen is ON in the foreground
+     * (and on some devices, e.g. Samsung, the wake-up proximity sensor is an Ear-Hover
+     * virtual sensor that ignores simple hand/finger obstruction).
+     */
+    private fun resolveSensor(manager: SensorManager, sensorType: Int): Sensor? {
+        if (sensorType == Sensor.TYPE_PROXIMITY) {
+            return manager.getDefaultSensor(Sensor.TYPE_PROXIMITY, false)
+                ?: manager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+                ?: manager.getSensorList(Sensor.TYPE_PROXIMITY).firstOrNull()
+        }
+        return manager.getDefaultSensor(sensorType)
+            ?: manager.getSensorList(sensorType).firstOrNull()
+    }
+
     override fun hasSensor(sensorType: Int): Boolean {
-        return sensorManager?.getDefaultSensor(sensorType) != null
+        val manager = sensorManager ?: return false
+        return resolveSensor(manager, sensorType) != null
     }
 
     override fun getMaximumRange(sensorType: Int): Float {
-        return sensorManager?.getDefaultSensor(sensorType)?.maximumRange ?: 0f
+        val manager = sensorManager ?: return 0f
+        return resolveSensor(manager, sensorType)?.maximumRange ?: 0f
+    }
+
+    override fun getSensorName(sensorType: Int): String? {
+        val manager = sensorManager ?: return null
+        return resolveSensor(manager, sensorType)?.name
     }
 
     override fun registerListener(
@@ -82,7 +107,7 @@ class AndroidSensorProvider(
         listener: SensorSampleListener
     ): Boolean {
         val manager = sensorManager ?: return false
-        val sensor = manager.getDefaultSensor(sensorType) ?: return false
+        val sensor = resolveSensor(manager, sensorType) ?: return false
 
         val androidListener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
@@ -99,10 +124,12 @@ class AndroidSensorProvider(
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
+        // maxReportLatencyUs = 0 disables hardware FIFO batching for lowest possible trigger latency
         val registered = manager.registerListener(
             androidListener,
             sensor,
             samplingPeriodUs,
+            0,
             sensorHandler
         )
         if (registered) {

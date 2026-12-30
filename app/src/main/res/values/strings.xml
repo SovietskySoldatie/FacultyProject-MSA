@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">SecureVault</string>
-    <string name="device_admin_label">SecureVault Screen Lock</string>
-    <string name="device_admin_description">Allows SecureVault to immediately turn off and lock the device screen when a screen-lock button or sensor trigger activates.</string>
+    <string name="device_admin_label">SecureVault Device Admin Lock (Legacy)</string>
+    <string name="device_admin_description">Legacy fallback to lock the screen. Note: Android enforces PIN/password unlock after Device Admin locks.</string>
+    <string name="accessibility_lock_service_label">SecureVault Screen Lock</string>
+    <string name="accessibility_lock_service_description">Turns off and locks the device screen when SecureVault lock triggers activate, while keeping Fingerprint and Face unlock enabled.</string>
 </resources>

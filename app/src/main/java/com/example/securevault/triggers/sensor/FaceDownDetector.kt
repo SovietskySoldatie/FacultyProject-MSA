@@ -9,12 +9,14 @@ import kotlin.math.sqrt
 data class FaceDownConfig(
     val flipAngleDeg: Float = 120f,
     val flipWindowMs: Long = 1800L,
-    val minFlipPeakAngularSpeedRadPerSec: Float = 1.8f,
+    val minFlipPeakAngularSpeedRadPerSec: Float = 1.2f,
     val motionVariationThreshold: Float = 2.0f,
-    val stillnessMaxDeltaThreshold: Float = 0.35f,
-    val stillnessDurationMs: Long = 300L,
-    val faceDownGravityZThreshold: Float = -8.2f,
+    val variationWindowMs: Long = 250L,
+    val stillnessMaxDeltaThreshold: Float = 0.55f,
+    val stillnessDurationMs: Long = 140L,
+    val faceDownGravityZThreshold: Float = -7.8f,
     val flipArmDurationMs: Long = 2200L,
+    val proximityAssistAngleFactor: Float = 0.65f,
     val useProximityAssist: Boolean = true
 )
 
@@ -26,9 +28,10 @@ data class FaceDownConfig(
  * Explicitly avoids false locks when a user is lying in bed holding the phone upside-down
  * by requiring:
  * 1. An active deliberate rotation detected by the gyroscope (angle + angular velocity), AND
- * 2. Either accelerometer variation showing a flip/placement delta spike followed by flat
- *    inverted stillness (rejecting handheld micro-tremor and static upside-down holding), OR
- *    proximity sensor obstruction (phone placed screen-down onto a surface).
+ * 2. Either accelerometer variation showing a flip/placement delta spike (measured across both
+ *    consecutive samples and a short 250ms variation window so smooth placements are caught)
+ *    followed by brief flat inverted stillness (~140ms, rejecting handheld micro-tremor and
+ *    static upside-down holding), OR proximity sensor obstruction (immediate 0ms trigger).
  */
 class FaceDownDetector(
     @Volatile var config: FaceDownConfig = FaceDownConfig()
@@ -41,8 +44,10 @@ class FaceDownDetector(
     )
 
     private data class AccelDeltaSample(
-        val deltaMagnitude: Float,
+        val ax: Float,
+        val ay: Float,
         val az: Float,
+        val deltaMagnitude: Float,
         val timestampMs: Long
     )
 
@@ -51,6 +56,7 @@ class FaceDownDetector(
 
     private var lastGyroTimestampMs: Long? = null
     private var lastFlipArmedMs: Long = Long.MIN_VALUE / 2
+    private var lastPartialFlipArmedMs: Long = Long.MIN_VALUE / 2
 
     private var lastAccel: Triple<Float, Float, Float>? = null
     private var lastMotionSpikeMs: Long = Long.MIN_VALUE / 2
@@ -93,11 +99,16 @@ class FaceDownDetector(
             }
         }
 
+        val maxRotationRad = maxOf(abs(pitchRad), abs(rollRad))
         val flipAngleRad = Math.toRadians(cfg.flipAngleDeg.toDouble()).toFloat()
-        if (maxOf(abs(pitchRad), abs(rollRad)) >= flipAngleRad &&
-            peakSpeed >= cfg.minFlipPeakAngularSpeedRadPerSec
-        ) {
-            lastFlipArmedMs = timestampMs
+        if (peakSpeed >= cfg.minFlipPeakAngularSpeedRadPerSec) {
+            if (maxRotationRad >= flipAngleRad) {
+                lastFlipArmedMs = timestampMs
+                lastPartialFlipArmedMs = timestampMs
+            } else if (maxRotationRad >= flipAngleRad * cfg.proximityAssistAngleFactor) {
+                // Fast-path arming when proximity confirms screen contact right as the flip completes
+                lastPartialFlipArmedMs = timestampMs
+            }
         }
 
         return if (evaluateImmediately) evaluateInternal(timestampMs) else false
@@ -123,19 +134,37 @@ class FaceDownDetector(
             val dz = az - prev.third
             val deltaMag = sqrt(dx * dx + dy * dy + dz * dz)
 
-            if (deltaMag >= cfg.motionVariationThreshold) {
+            // Also measure variation across the short sliding window (catches smooth 50Hz flips
+            // where individual 20ms step deltas are moderate even though total variation is large)
+            var maxWindowDelta = deltaMag
+            val varCutoff = timestampMs - cfg.variationWindowMs
+            for (i in accelDeltaWindow.lastIndex downTo 0) {
+                val earlier = accelDeltaWindow[i]
+                if (earlier.timestampMs < varCutoff) break
+                val wdx = ax - earlier.ax
+                val wdy = ay - earlier.ay
+                val wdz = az - earlier.az
+                val spanDelta = sqrt(wdx * wdx + wdy * wdy + wdz * wdz)
+                if (spanDelta > maxWindowDelta) {
+                    maxWindowDelta = spanDelta
+                }
+            }
+
+            if (deltaMag >= cfg.motionVariationThreshold || maxWindowDelta >= cfg.motionVariationThreshold) {
                 lastMotionSpikeMs = timestampMs
             }
 
             accelDeltaWindow.addLast(
                 AccelDeltaSample(
-                    deltaMagnitude = deltaMag,
+                    ax = ax,
+                    ay = ay,
                     az = az,
+                    deltaMagnitude = deltaMag,
                     timestampMs = timestampMs
                 )
             )
 
-            // Keep recent stillness window plus slight buffer
+            // Keep recent stillness window plus buffer
             val keepCutoff = timestampMs - (cfg.stillnessDurationMs + 1000L)
             while (accelDeltaWindow.isNotEmpty() && accelDeltaWindow.first().timestampMs < keepCutoff) {
                 accelDeltaWindow.removeFirst()
@@ -166,6 +195,7 @@ class FaceDownDetector(
         accelDeltaWindow.clear()
         lastGyroTimestampMs = null
         lastFlipArmedMs = Long.MIN_VALUE / 2
+        lastPartialFlipArmedMs = Long.MIN_VALUE / 2
         lastAccel = null
         lastMotionSpikeMs = Long.MIN_VALUE / 2
         latestAz = 9.8f
@@ -174,17 +204,21 @@ class FaceDownDetector(
 
     private fun evaluateInternal(nowMs: Long): Boolean {
         val cfg = config
-        val gyroFlipArmed = (nowMs - lastFlipArmedMs) in 0L..cfg.flipArmDurationMs
-        if (!gyroFlipArmed) {
-            return false
-        }
+        val fullFlipArmed = (nowMs - lastFlipArmedMs) in 0L..cfg.flipArmDurationMs
+        val partialFlipArmed = (nowMs - lastPartialFlipArmedMs) in 0L..cfg.flipArmDurationMs
 
-        val proximityConfirmed = cfg.useProximityAssist && isProximityNear
-        val accelVariationConfirmed = isAccelVariationSettlementMet(nowMs, cfg)
+        // Fast proximity assist path: triggers immediately (0ms wait) on full flip + proximity,
+        // or when an active flip reaches inverted orientation and touches a surface.
+        val proximityConfirmed = cfg.useProximityAssist && isProximityNear && (
+            fullFlipArmed || (partialFlipArmed && latestAz <= cfg.faceDownGravityZThreshold)
+            )
+
+        val accelVariationConfirmed = fullFlipArmed && isAccelVariationSettlementMet(nowMs, cfg)
 
         if (proximityConfirmed || accelVariationConfirmed) {
             // Consume flip arming state so a single physical gesture fires once
             lastFlipArmedMs = Long.MIN_VALUE / 2
+            lastPartialFlipArmedMs = Long.MIN_VALUE / 2
             lastMotionSpikeMs = Long.MIN_VALUE / 2
             gyroWindow.clear()
             return true
@@ -206,14 +240,12 @@ class FaceDownDetector(
         val latestSample = accelDeltaWindow.last()
         if (nowMs - latestSample.timestampMs > cfg.flipArmDurationMs) return false
 
-        // Walk backwards from the most recent sample to measure the contiguous quiet inverted tail
-        // strictly after the motion variation spike. This works reliably for arbitrary sensor
-        // sampling rates/jitter and for asynchronous polling evaluation.
+        // Walk backwards from the most recent sample to measure the contiguous quiet inverted tail.
+        // Works reliably for arbitrary sensor sampling rates/jitter and async polling evaluation.
         var quietCount = 0
         var firstQuietTs = latestSample.timestampMs
         for (i in accelDeltaWindow.lastIndex downTo 0) {
             val sample = accelDeltaWindow[i]
-            if (sample.timestampMs <= lastMotionSpikeMs) break
             val isQuietInverted = sample.deltaMagnitude <= cfg.stillnessMaxDeltaThreshold &&
                 sample.az <= cfg.faceDownGravityZThreshold
             if (!isQuietInverted) break
@@ -221,7 +253,7 @@ class FaceDownDetector(
             firstQuietTs = sample.timestampMs
         }
 
-        if (quietCount < 3) return false
+        if (quietCount < 2) return false
 
         val quietSpanMs = latestSample.timestampMs - firstQuietTs
         return quietSpanMs >= cfg.stillnessDurationMs

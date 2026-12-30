@@ -99,11 +99,6 @@ class FaceDownLockTrigger(
     private fun registerSensors(onTriggered: (() -> Unit)?) {
         val evaluateImmediately = onTriggered != null
         val proxMaxRange = sensorProvider.getMaximumRange(Sensor.TYPE_PROXIMITY)
-        val proxThreshold = if (proxMaxRange > 0f) {
-            minOf(proxMaxRange, ProximityLockTrigger.NEAR_THRESHOLD_CM)
-        } else {
-            ProximityLockTrigger.NEAR_THRESHOLD_CM
-        }
 
         val listener = SensorSampleListener { sample ->
             if (!batteryPolicyGuard.isFaceDownAllowed(currentSettings)) return@SensorSampleListener
@@ -134,7 +129,7 @@ class FaceDownLockTrigger(
                 Sensor.TYPE_PROXIMITY -> {
                     if (sample.values.isNotEmpty()) {
                         detector.onProximitySample(
-                            isNear = sample.values[0] < proxThreshold,
+                            isNear = ProximityLockTrigger.isNearDistance(sample.values[0], proxMaxRange),
                             timestampMs = sample.timestampMs,
                             evaluateImmediately = evaluateImmediately
                         )
@@ -156,7 +151,7 @@ class FaceDownLockTrigger(
             sensorProvider.registerListener(Sensor.TYPE_ACCELEROMETER, SensorManager.SENSOR_DELAY_GAME, listener)
         }
         if (sensorProvider.hasSensor(Sensor.TYPE_PROXIMITY)) {
-            sensorProvider.registerListener(Sensor.TYPE_PROXIMITY, SensorManager.SENSOR_DELAY_UI, listener)
+            sensorProvider.registerListener(Sensor.TYPE_PROXIMITY, SensorManager.SENSOR_DELAY_FASTEST, listener)
         }
     }
 

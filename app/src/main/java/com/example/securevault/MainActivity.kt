@@ -1,5 +1,6 @@
 package com.example.securevault
 
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -64,32 +65,43 @@ class MainActivity : FragmentActivity() {
     private lateinit var sensorProvider: AndroidSensorProvider
     private lateinit var batteryPolicyGuard: BatteryPolicyGuard
     private lateinit var manualButtonTrigger: ManualButtonLockTrigger
+    private lateinit var proximityTrigger: ProximityLockTrigger
     private lateinit var triggerOrchestrator: ScreenLockTriggerOrchestrator
     private lateinit var biometricDetector: BiometricCapabilityDetector
     private lateinit var biometricAuthService: BiometricAuthService
 
     private var isActivityStarted: Boolean = false
     private val deviceAdminActiveState = MutableStateFlow(false)
+    private val accessibilityLockActiveState = MutableStateFlow(false)
 
     private val deviceAdminLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
+        refreshScreenLockPermissions()
+    }
+
+    private fun refreshScreenLockPermissions() {
         if (::deviceLockController.isInitialized) {
             deviceAdminActiveState.value = deviceLockController.isDeviceAdminActive()
+            accessibilityLockActiveState.value = deviceLockController.isAccessibilityLockActive()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Prevent Android Recents switcher screenshots from leaking sensitive notes on lock
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
+        // Apply FLAG_SECURE on release builds to block screenshots/Recents leakage,
+        // while keeping debug builds visible in Android Studio's Running Devices mirroring.
+        val isDebuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isDebuggable) {
+            window.setFlags(
+                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE
+            )
+        }
 
         deviceLockController = AndroidDeviceScreenLockController(this)
-        deviceAdminActiveState.value = deviceLockController.isDeviceAdminActive()
+        refreshScreenLockPermissions()
         hapticController = AndroidHapticFeedbackController(
             context = this,
             isEnabledProvider = { viewModel.settings.value.enableHapticFeedback }
@@ -108,7 +120,7 @@ class MainActivity : FragmentActivity() {
             lockCommand = createLockCommand(LockTriggerSource.MANUAL_BUTTON),
             commandInvoker = commandInvoker
         )
-        val proximityTrigger = ProximityLockTrigger(
+        proximityTrigger = ProximityLockTrigger(
             sensorProvider = sensorProvider,
             lockCommand = createLockCommand(LockTriggerSource.PROXIMITY_SENSOR),
             commandInvoker = commandInvoker
@@ -159,14 +171,31 @@ class MainActivity : FragmentActivity() {
         setContent {
             SecureVaultTheme {
                 val isDeviceAdminActive by deviceAdminActiveState.collectAsState()
+                val isAccessibilityLockActive by accessibilityLockActiveState.collectAsState()
                 val triggerStatuses by triggerOrchestrator.triggerStatuses.collectAsState()
+                val proximityDiagnostic by proximityTrigger.diagnosticText.collectAsState()
 
                 VaultApp(
                     viewModel = viewModel,
+                    isAccessibilityLockSupported = deviceLockController.isAccessibilityLockSupported(),
+                    isAccessibilityLockActive = isAccessibilityLockActive,
                     isDeviceAdminActive = isDeviceAdminActive,
                     triggerStatuses = triggerStatuses,
+                    proximityDiagnostic = proximityDiagnostic,
+                    onRequestAccessibilityLock = {
+                        startActivity(deviceLockController.createOpenAccessibilitySettingsIntent())
+                    },
                     onRequestDeviceAdmin = {
                         deviceAdminLauncher.launch(deviceLockController.createEnableAdminIntent())
+                    },
+                    onDeactivateDeviceAdmin = {
+                        deviceLockController.deactivateDeviceAdmin()
+                        refreshScreenLockPermissions()
+                        Toast.makeText(
+                            this,
+                            "Device Admin deactivated. Enable Accessibility Screen-Lock to keep Fingerprint/Face unlock.",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     },
                     onManualLockScreen = {
                         manualButtonTrigger.onButtonClicked()
@@ -212,9 +241,14 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
-        deviceAdminActiveState.value = deviceLockController.isDeviceAdminActive()
+        refreshScreenLockPermissions()
         viewModel.refreshBiometricCapabilities(biometricDetector.detect())
         triggerOrchestrator.onAppStartOrScreenOn(viewModel.settings.value)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshScreenLockPermissions()
     }
 
     override fun onStop() {
@@ -255,7 +289,7 @@ class MainActivity : FragmentActivity() {
                 ) {
                     Toast.makeText(
                         this,
-                        "App locked. Enable Device Admin in Settings to shut off the device screen.",
+                        "App locked. Enable Accessibility Screen-Lock in Settings to shut off the screen.",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -268,9 +302,14 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun VaultApp(
     viewModel: VaultViewModel,
+    isAccessibilityLockSupported: Boolean = true,
+    isAccessibilityLockActive: Boolean = false,
     isDeviceAdminActive: Boolean = false,
     triggerStatuses: List<TriggerRuntimeStatus> = emptyList(),
+    proximityDiagnostic: String? = null,
+    onRequestAccessibilityLock: () -> Unit = {},
     onRequestDeviceAdmin: () -> Unit = {},
+    onDeactivateDeviceAdmin: () -> Unit = {},
     onManualLockScreen: () -> Unit = { viewModel.onScreenLocked(LockTriggerSource.MANUAL_BUTTON) },
     onGlobalBiometricAuth: () -> Unit = {},
     onNoteBiometricAuth: (noteTitle: String) -> Unit = {},
@@ -501,10 +540,15 @@ fun VaultApp(
             BackHandler { viewModel.navigateTo(AppScreen.MAIN) }
             SettingsScreen(
                 settings = appSettings,
+                isAccessibilityLockSupported = isAccessibilityLockSupported,
+                isAccessibilityLockActive = isAccessibilityLockActive,
                 isDeviceAdminActive = isDeviceAdminActive,
                 triggerStatuses = triggerStatuses,
+                proximityDiagnostic = proximityDiagnostic,
                 biometricReport = biometricReport,
+                onRequestAccessibilityLock = onRequestAccessibilityLock,
                 onRequestDeviceAdmin = onRequestDeviceAdmin,
+                onDeactivateDeviceAdmin = onDeactivateDeviceAdmin,
                 onUpdateSetting = { key, transform ->
                     UpdateSettingCommand(key) {
                         viewModel.updateSettings(transform)

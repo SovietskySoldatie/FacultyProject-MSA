@@ -362,4 +362,58 @@ class FaceDownDetectorTest {
         irqTrigger.stop()
         assertEquals(0, sensorProvider.listenerCount(Sensor.TYPE_GYROSCOPE))
     }
+
+    @Test
+    fun smoothGentleFlipAt50HzTriggersFastWithoutHardDeskSlam() {
+        val detector = FaceDownDetector() // default fast config (stillnessDurationMs = 140ms)
+        var t = 60_000L
+        var triggered = false
+
+        detector.onGyroscopeSample(0f, 0f, 0f, t)
+        detector.onAccelerometerSample(0f, 0f, 9.8f, t)
+
+        // Smooth 50Hz (20ms step) 180-degree flip over 500ms: per-step accel delta is only ~0.78 m/s²
+        // (< 2.0 threshold), but 250ms variation window exceeds threshold cleanly.
+        for (step in 1..25) {
+            t += 20L
+            triggered = detector.onGyroscopeSample(4.5f, 0f, 0f, t) || triggered
+            val z = 9.8f - (step * (19.6f / 25f))
+            triggered = detector.onAccelerometerSample(0f, 0f, z, t) || triggered
+        }
+        assertFalse("Should not trigger before resting flat", triggered)
+
+        // Brief quiet inverted settlement (~160ms at 50Hz with realistic ±0.15 m/s² sensor noise)
+        for (step in 1..8) {
+            t += 20L
+            val noise = if (step % 2 == 0) 0.15f else -0.15f
+            detector.onGyroscopeSample(0.02f, 0f, 0f, t)
+            triggered = detector.onAccelerometerSample(noise, -noise, -9.7f, t) || triggered
+        }
+
+        assertTrue("Smooth gentle 50Hz flip + 160ms stillness must trigger quickly", triggered)
+    }
+
+    @Test
+    fun proximityAssistFastPathTriggersImmediatelyUponFaceDownSurfaceContact() {
+        val detector = FaceDownDetector()
+        var t = 70_000L
+        var triggered = false
+
+        detector.onGyroscopeSample(0f, 0f, 0f, t)
+        detector.onAccelerometerSample(0f, 0f, 9.8f, t)
+
+        // Active flip reaches ~85 degrees (past 65% of 120 deg) and inverted orientation
+        for (step in 1..5) {
+            t += 80L
+            triggered = detector.onGyroscopeSample(3.7f, 0f, 0f, t) || triggered
+            val z = (9.8f - step * 3.8f).coerceAtLeast(-9.2f)
+            triggered = detector.onAccelerometerSample(0f, 0f, z, t) || triggered
+        }
+        assertFalse(triggered)
+
+        // Screen touches surface -> proximity NEAR fires immediately (0ms wait)
+        t += 20L
+        triggered = detector.onProximitySample(isNear = true, timestampMs = t)
+        assertTrue("Proximity assist fast-path must fire immediately on inverted surface contact", triggered)
+    }
 }
