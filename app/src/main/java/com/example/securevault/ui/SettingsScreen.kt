@@ -35,10 +35,15 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    isAccessibilityLockSupported: Boolean = true,
+    isAccessibilityLockActive: Boolean = false,
     isDeviceAdminActive: Boolean,
     triggerStatuses: List<TriggerRuntimeStatus>,
+    proximityDiagnostic: String? = null,
     biometricReport: BiometricDetectionReport?,
+    onRequestAccessibilityLock: () -> Unit = {},
     onRequestDeviceAdmin: () -> Unit,
+    onDeactivateDeviceAdmin: () -> Unit = {},
     onUpdateSetting: (key: String, transform: (AppSettings) -> AppSettings) -> Unit,
     onToggleTrigger: (triggerId: String, enabled: Boolean) -> Unit,
     onBack: () -> Unit,
@@ -70,27 +75,62 @@ fun SettingsScreen(
         ) {
             // --- Section 1: Screen-Lock & Device Permissions ---
             SettingsSectionCard(title = "Screen-Lock & Permissions") {
+                if (isAccessibilityLockSupported) {
+                    Text(
+                        text = if (isAccessibilityLockActive) {
+                            "Accessibility Screen-Lock (Recommended): Active — locks screen like the Power button and preserves Fingerprint/Face unlock."
+                        } else {
+                            "Accessibility Screen-Lock (Recommended): Inactive — enable \"SecureVault Screen Lock\" in Accessibility -> Installed apps to lock the screen while keeping Fingerprint/Face unlock."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isAccessibilityLockActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                    )
+
+                    if (!isAccessibilityLockActive) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = onRequestAccessibilityLock,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Enable Accessibility Screen-Lock")
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
                 Text(
                     text = if (isDeviceAdminActive) {
-                        "Device Admin Status: Active (physical screen shut-off enabled)"
+                        if (isAccessibilityLockActive) {
+                            "Legacy Device Admin: Active (unused while Accessibility Screen-Lock is active; safe to deactivate)."
+                        } else {
+                            "Legacy Device Admin: Active (warning: Android forces PIN/password unlock after Device Admin locks — switch to Accessibility Screen-Lock above to allow biometrics)."
+                        }
                     } else {
-                        "Device Admin Status: Inactive (locks app only; grant Device Admin to physically shut off the screen)"
+                        "Legacy Device Admin: Inactive (only needed on Android 8 or if Accessibility Screen-Lock is disabled)."
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isDeviceAdminActive) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.error
-                    }
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (!isDeviceAdminActive) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
+                Spacer(modifier = Modifier.height(6.dp))
+                if (isDeviceAdminActive) {
+                    OutlinedButton(
+                        onClick = onDeactivateDeviceAdmin,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Deactivate Legacy Device Admin")
+                    }
+                } else if (!isAccessibilityLockActive) {
+                    OutlinedButton(
                         onClick = onRequestDeviceAdmin,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Enable Device Admin Screen-Off")
+                        Text("Enable Legacy Device Admin (Forces PIN/Password)")
                     }
                 }
 
@@ -140,6 +180,14 @@ fun SettingsScreen(
                 )
 
                 if (settings.proximityTriggerEnabled && proxSupported) {
+                    if (!proximityDiagnostic.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = proximityDiagnostic,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     ExecutionModeSelector(
                         label = "Proximity Thread Mode",

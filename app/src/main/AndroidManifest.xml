@@ -27,6 +27,19 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".lock.VaultLockAccessibilityService"
+            android:exported="false"
+            android:label="@string/accessibility_lock_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/lock_accessibility_service" />
+        </service>
+
         <receiver
             android:name=".lock.VaultDeviceAdminReceiver"
             android:description="@string/device_admin_description"
