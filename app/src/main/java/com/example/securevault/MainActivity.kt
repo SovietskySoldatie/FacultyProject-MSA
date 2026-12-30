@@ -177,6 +177,7 @@ class MainActivity : FragmentActivity() {
 
                 VaultApp(
                     viewModel = viewModel,
+                    isDebugBuild = isDebuggable,
                     isAccessibilityLockSupported = deviceLockController.isAccessibilityLockSupported(),
                     isAccessibilityLockActive = isAccessibilityLockActive,
                     isDeviceAdminActive = isDeviceAdminActive,
@@ -302,6 +303,7 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun VaultApp(
     viewModel: VaultViewModel,
+    isDebugBuild: Boolean = true,
     isAccessibilityLockSupported: Boolean = true,
     isAccessibilityLockActive: Boolean = false,
     isDeviceAdminActive: Boolean = false,
@@ -540,6 +542,7 @@ fun VaultApp(
             BackHandler { viewModel.navigateTo(AppScreen.MAIN) }
             SettingsScreen(
                 settings = appSettings,
+                isDebugBuild = isDebugBuild,
                 isAccessibilityLockSupported = isAccessibilityLockSupported,
                 isAccessibilityLockActive = isAccessibilityLockActive,
                 isDeviceAdminActive = isDeviceAdminActive,
