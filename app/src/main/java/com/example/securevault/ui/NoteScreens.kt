@@ -1,6 +1,8 @@
 package com.example.securevault.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -415,7 +417,7 @@ fun NotePrivacyScreen(
 /**
  * Screen 10: NoteCreationScreen
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun NoteCreationScreen(
     draftTitle: String,
@@ -441,56 +443,91 @@ fun NoteCreationScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            OutlinedTextField(
-                value = draftTitle,
-                onValueChange = { onDraftChange(it, draftContent) },
-                label = { Text("Title") },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isPrivate) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    }
-                )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                val minContentHeight = (maxHeight - 88.dp).coerceAtLeast(240.dp)
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Text(
-                        text = if (isPrivate) "Privacy: Private (Password set)" else "Privacy: Public (No password)",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    TextButton(onClick = { onOpenPrivacyScreen(draftTitle, draftContent) }) {
-                        Text("Privacy Settings")
+                    // Dynamic privacy section at the top: scrolls out of view when scrolling down
+                    item(key = "privacy_section") {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isPrivate) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                }
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (isPrivate) {
+                                        "Privacy: Private (Password set)"
+                                    } else {
+                                        "Privacy: Public (No password)"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                TextButton(
+                                    onClick = { onOpenPrivacyScreen(draftTitle, draftContent) },
+                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Privacy Settings")
+                                }
+                            }
+                        }
+                    }
+
+                    // Static/sticky note title: stays pinned at top even after scrolling past privacy section
+                    stickyHeader(key = "note_title_header") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.background,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = draftTitle,
+                                onValueChange = { onDraftChange(it, draftContent) },
+                                label = { Text("Title") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    // Scrollable note content below the static title
+                    item(key = "note_content") {
+                        OutlinedTextField(
+                            value = draftContent,
+                            onValueChange = { onDraftChange(draftTitle, it) },
+                            label = { Text("Content") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = minContentHeight)
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            OutlinedTextField(
-                value = draftContent,
-                onValueChange = { onDraftChange(draftTitle, it) },
-                label = { Text("Content") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
