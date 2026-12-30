@@ -1,16 +1,51 @@
-*.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-/.idea/deviceManager.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.ear
+*.war
+
+# Gradle & Kotlin
+.gradle/
+.kotlin/
+build/
+**/build/
 local.properties
+gradle-app.setting
+!gradle-wrapper.jar
+!gradle-wrapper.properties
+
+# Android Studio / IntelliJ IDEA
+*.iml
+*.iws
+*.ipr
+.idea/
+captures/
+.navigation/
+.externalNativeBuild/
+.cxx/
+
+# Other editors / IDEs
+.vscode/
+*.swp
+*.swo
+*~
+
+# Signing keys & secrets
+*.jks
+*.keystore
+
+# Logs, dumps & profiling
+*.log
+*.hprof
+hs_err_pid*
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
