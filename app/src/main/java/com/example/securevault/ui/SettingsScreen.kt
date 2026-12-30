@@ -27,14 +27,16 @@ import kotlin.math.roundToInt
  * Screen 12: SettingsScreen
  *
  * Accessible exclusively after global login from [MainScreen].
- * Lets the user manage Device Admin screen-off permission, screen-lock behavior,
- * automatic sensor triggers (toggles, polling vs interrupt execution modes, sensitivities),
- * battery-usage protection, and OS biometric authentication preferences.
+ * Organized into two clearly separated sections:
+ * 1. User Settings — everyday security, biometric, screen-lock, trigger, and battery preferences.
+ * 2. Debug Settings — developer-only controls (thread execution modes, sensor fusion calibration,
+ *    live sensor diagnostics, and legacy Device Admin fallback), hidden in release builds.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    isDebugBuild: Boolean = true,
     isAccessibilityLockSupported: Boolean = true,
     isAccessibilityLockActive: Boolean = false,
     isDeviceAdminActive: Boolean,
@@ -51,6 +53,8 @@ fun SettingsScreen(
 ) {
     val proxStatus = triggerStatuses.firstOrNull { it.id == ProximityLockTrigger.ID }
     val faceDownStatus = triggerStatuses.firstOrNull { it.id == FaceDownLockTrigger.ID }
+    val proxSupported = proxStatus?.isHardwareSupported ?: true
+    val faceSupported = faceDownStatus?.isHardwareSupported ?: true
 
     VaultScreenScaffold(
         topBar = {
@@ -73,295 +77,15 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // --- Section 1: Screen-Lock & Device Permissions ---
-            SettingsSectionCard(title = "Screen-Lock & Permissions") {
-                if (isAccessibilityLockSupported) {
-                    Text(
-                        text = if (isAccessibilityLockActive) {
-                            "Accessibility Screen-Lock (Recommended): Active — locks screen like the Power button and preserves Fingerprint/Face unlock."
-                        } else {
-                            "Accessibility Screen-Lock (Recommended): Inactive — enable \"SecureVault Screen Lock\" in Accessibility -> Installed apps to lock the screen while keeping Fingerprint/Face unlock."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isAccessibilityLockActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        }
-                    )
+            // =================================================================
+            // SECTION 1: USER SETTINGS
+            // =================================================================
+            SettingsGroupHeader(
+                title = "User Settings",
+                subtitle = "Security, authentication, automatic lock gestures, and battery preferences"
+            )
 
-                    if (!isAccessibilityLockActive) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = onRequestAccessibilityLock,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Enable Accessibility Screen-Lock")
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                Text(
-                    text = if (isDeviceAdminActive) {
-                        if (isAccessibilityLockActive) {
-                            "Legacy Device Admin: Active (unused while Accessibility Screen-Lock is active; safe to deactivate)."
-                        } else {
-                            "Legacy Device Admin: Active (warning: Android forces PIN/password unlock after Device Admin locks — switch to Accessibility Screen-Lock above to allow biometrics)."
-                        }
-                    } else {
-                        "Legacy Device Admin: Inactive (only needed on Android 8 or if Accessibility Screen-Lock is disabled)."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-                if (isDeviceAdminActive) {
-                    OutlinedButton(
-                        onClick = onDeactivateDeviceAdmin,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Deactivate Legacy Device Admin")
-                    }
-                } else if (!isAccessibilityLockActive) {
-                    OutlinedButton(
-                        onClick = onRequestDeviceAdmin,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Enable Legacy Device Admin (Forces PIN/Password)")
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SettingsSwitchRow(
-                    title = "Require Sign-In After Screen-Lock",
-                    subtitle = "Requires global login after any screen-lock and resumes exactly where you left off.",
-                    checked = settings.requireSignInOnScreenLock,
-                    onCheckedChange = { enabled ->
-                        onUpdateSetting("require_sign_in_on_screen_lock") {
-                            it.copy(requireSignInOnScreenLock = enabled)
-                        }
-                    }
-                )
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-                SettingsSwitchRow(
-                    title = "Haptic Feedback",
-                    subtitle = "Short vibration pulse on screen-lock and double pulse on auth error.",
-                    checked = settings.enableHapticFeedback,
-                    onCheckedChange = { enabled ->
-                        onUpdateSetting("enable_haptic_feedback") {
-                            it.copy(enableHapticFeedback = enabled)
-                        }
-                    }
-                )
-            }
-
-            // --- Section 2: Automatic Screen-Lock Triggers ---
-            SettingsSectionCard(title = "Automatic Screen-Lock Triggers") {
-                // Proximity Sensor
-                val proxSupported = proxStatus?.isHardwareSupported ?: true
-                SettingsSwitchRow(
-                    title = "Proximity Sensor Trigger",
-                    subtitle = when {
-                        !proxSupported -> "Proximity sensor hardware not available on this device."
-                        proxStatus?.isRunning == true -> "Active (${settings.proximityExecutionMode.displayLabel()}) — locks when sensor is covered."
-                        else -> "Locks screen when proximity sensor activates (like during calls)."
-                    },
-                    checked = settings.proximityTriggerEnabled,
-                    enabled = proxSupported,
-                    onCheckedChange = { enabled ->
-                        onToggleTrigger(ProximityLockTrigger.ID, enabled)
-                    }
-                )
-
-                if (settings.proximityTriggerEnabled && proxSupported) {
-                    if (!proximityDiagnostic.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = proximityDiagnostic,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ExecutionModeSelector(
-                        label = "Proximity Thread Mode",
-                        selected = settings.proximityExecutionMode,
-                        onSelect = { mode ->
-                            onUpdateSetting("proximity_execution_mode") {
-                                it.copy(proximityExecutionMode = mode)
-                            }
-                        }
-                    )
-
-                    if (settings.proximityExecutionMode == TriggerExecutionMode.POLLING) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        var proxPollSlider by remember(settings.proximityPollIntervalMs) {
-                            mutableFloatStateOf(settings.proximityPollIntervalMs.toFloat())
-                        }
-                        val snappedPollMs = ((proxPollSlider / 50f).roundToInt() * 50L).coerceIn(50L, 1000L)
-                        Text(
-                            text = "Proximity Poll Interval: $snappedPollMs ms",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Slider(
-                            value = proxPollSlider,
-                            onValueChange = { proxPollSlider = it },
-                            onValueChangeFinished = {
-                                val finalMs = ((proxPollSlider / 50f).roundToInt() * 50L).coerceIn(50L, 1000L)
-                                onUpdateSetting("proximity_poll_interval_ms") {
-                                    it.copy(proximityPollIntervalMs = finalMs)
-                                }
-                            },
-                            valueRange = 50f..1000f
-                        )
-                    }
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                // Face-Down Sensor Fusion
-                val faceSupported = faceDownStatus?.isHardwareSupported ?: true
-                SettingsSwitchRow(
-                    title = "Face-Down Trigger",
-                    subtitle = when {
-                        !faceSupported -> "Requires Gyroscope plus Accelerometer or Proximity sensor."
-                        faceDownStatus?.pausedByBattery == true -> faceDownStatus.pauseReason ?: "Paused due to battery policy."
-                        faceDownStatus?.isRunning == true -> "Active (${settings.faceDownExecutionMode.displayLabel()}) — Gyroscope + (Accel Variation / Proximity). Lying-in-bed safe."
-                        else -> "Locks when placed face-down using gyroscope + accelerometer variation / proximity."
-                    },
-                    checked = settings.faceDownTriggerEnabled,
-                    enabled = faceSupported,
-                    onCheckedChange = { enabled ->
-                        onToggleTrigger(FaceDownLockTrigger.ID, enabled)
-                    }
-                )
-
-                if (faceDownStatus?.pausedByBattery == true && !faceDownStatus.pauseReason.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = faceDownStatus.pauseReason,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
-                }
-
-                if (settings.faceDownTriggerEnabled && faceSupported) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ExecutionModeSelector(
-                        label = "Face-Down Thread Mode",
-                        selected = settings.faceDownExecutionMode,
-                        onSelect = { mode ->
-                            onUpdateSetting("face_down_execution_mode") {
-                                it.copy(faceDownExecutionMode = mode)
-                            }
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    SettingsSwitchRow(
-                        title = "Proximity Assist for Face-Down",
-                        subtitle = "Confirm flip immediately when screen is covered by surface.",
-                        checked = settings.faceDownUseProximityAssist,
-                        onCheckedChange = { enabled ->
-                            onUpdateSetting("face_down_use_proximity_assist") {
-                                it.copy(faceDownUseProximityAssist = enabled)
-                            }
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    var flipAngleSlider by remember(settings.faceDownFlipAngleDeg) {
-                        mutableFloatStateOf(settings.faceDownFlipAngleDeg)
-                    }
-                    Text(
-                        text = "Flip Rotation Threshold: ${flipAngleSlider.roundToInt()}°",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Slider(
-                        value = flipAngleSlider,
-                        onValueChange = { flipAngleSlider = it },
-                        onValueChangeFinished = {
-                            val finalDeg = flipAngleSlider.roundToInt().toFloat()
-                            onUpdateSetting("face_down_flip_angle_deg") {
-                                it.copy(faceDownFlipAngleDeg = finalDeg)
-                            }
-                        },
-                        valueRange = 90f..160f
-                    )
-
-                    var accelVarSlider by remember(settings.faceDownAccelVariationThreshold) {
-                        mutableFloatStateOf(settings.faceDownAccelVariationThreshold)
-                    }
-                    val snappedAccelVar = (accelVarSlider * 10f).roundToInt() / 10f
-                    Text(
-                        text = "Accelerometer Variation Sensitivity: ${"%.1f".format(snappedAccelVar)} m/s²",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Slider(
-                        value = accelVarSlider,
-                        onValueChange = { accelVarSlider = it },
-                        onValueChangeFinished = {
-                            val finalThresh = (accelVarSlider * 10f).roundToInt() / 10f
-                            onUpdateSetting("face_down_accel_variation_threshold") {
-                                it.copy(faceDownAccelVariationThreshold = finalThresh)
-                            }
-                        },
-                        valueRange = 1.0f..5.0f
-                    )
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                // Battery Protection
-                SettingsSwitchRow(
-                    title = "Auto-Disable Face-Down on Low Battery",
-                    subtitle = "Automatically pauses gyroscope/accelerometer monitoring when battery is low or Power Saver is active.",
-                    checked = settings.disableFaceDownOnLowBattery,
-                    onCheckedChange = { enabled ->
-                        onUpdateSetting("disable_face_down_on_low_battery") {
-                            it.copy(disableFaceDownOnLowBattery = enabled)
-                        }
-                    }
-                )
-
-                if (settings.disableFaceDownOnLowBattery) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    var batteryThresholdSlider by remember(settings.lowBatteryThresholdPct) {
-                        mutableFloatStateOf(settings.lowBatteryThresholdPct.toFloat())
-                    }
-                    Text(
-                        text = "Low Battery Pause Threshold: ${batteryThresholdSlider.roundToInt()}%",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Slider(
-                        value = batteryThresholdSlider,
-                        onValueChange = { batteryThresholdSlider = it },
-                        onValueChangeFinished = {
-                            val finalPct = batteryThresholdSlider.roundToInt().coerceIn(10, 40)
-                            onUpdateSetting("low_battery_threshold_pct") {
-                                it.copy(lowBatteryThresholdPct = finalPct)
-                            }
-                        },
-                        valueRange = 10f..40f
-                    )
-                }
-            }
-
-            // --- Section 3: Biometrics ---
+            // 1A. Biometric Authentication
             SettingsSectionCard(title = "Biometric Authentication") {
                 val hasBioHardware = biometricReport?.hasAnyBiometricHardware ?: false
                 val hasEnrolled = biometricReport?.hasEnrolledBiometrics ?: false
@@ -457,18 +181,372 @@ fun SettingsScreen(
                 }
             }
 
+            // 1B. Screen-Lock & Feedback
+            SettingsSectionCard(title = "Screen-Lock & Feedback") {
+                if (isAccessibilityLockSupported) {
+                    Text(
+                        text = if (isAccessibilityLockActive) {
+                            "Screen-Lock Permission: Active — turns off the screen while preserving Fingerprint/Face unlock."
+                        } else {
+                            "Screen-Lock Permission: Inactive — enable \"SecureVault Screen Lock\" in Accessibility -> Installed apps to turn off the screen while keeping Fingerprint/Face unlock."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isAccessibilityLockActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                    )
+
+                    if (!isAccessibilityLockActive) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = onRequestAccessibilityLock,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Enable Screen-Lock Permission")
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                }
+
+                SettingsSwitchRow(
+                    title = "Require Sign-In After Screen-Lock",
+                    subtitle = "Requires global login after any screen-lock and resumes exactly where you left off.",
+                    checked = settings.requireSignInOnScreenLock,
+                    onCheckedChange = { enabled ->
+                        onUpdateSetting("require_sign_in_on_screen_lock") {
+                            it.copy(requireSignInOnScreenLock = enabled)
+                        }
+                    }
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                SettingsSwitchRow(
+                    title = "Haptic Feedback",
+                    subtitle = "Short vibration pulse on screen-lock and double pulse on auth error.",
+                    checked = settings.enableHapticFeedback,
+                    onCheckedChange = { enabled ->
+                        onUpdateSetting("enable_haptic_feedback") {
+                            it.copy(enableHapticFeedback = enabled)
+                        }
+                    }
+                )
+            }
+
+            // 1C. Automatic Screen-Lock Gestures & Battery Protection
+            SettingsSectionCard(title = "Automatic Screen-Lock Gestures") {
+                SettingsSwitchRow(
+                    title = "Proximity Sensor Trigger",
+                    subtitle = when {
+                        !proxSupported -> "Proximity sensor hardware not available on this device."
+                        settings.proximityTriggerEnabled -> "Locks the screen when the proximity sensor is covered."
+                        else -> "Locks screen when proximity sensor activates (like during calls)."
+                    },
+                    checked = settings.proximityTriggerEnabled,
+                    enabled = proxSupported,
+                    onCheckedChange = { enabled ->
+                        onToggleTrigger(ProximityLockTrigger.ID, enabled)
+                    }
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                SettingsSwitchRow(
+                    title = "Face-Down Trigger",
+                    subtitle = when {
+                        !faceSupported -> "Requires Gyroscope plus Accelerometer or Proximity sensor."
+                        faceDownStatus?.pausedByBattery == true -> faceDownStatus.pauseReason ?: "Paused due to battery policy."
+                        else -> "Locks when the phone is placed face-down (ignores lying upside-down in bed)."
+                    },
+                    checked = settings.faceDownTriggerEnabled,
+                    enabled = faceSupported,
+                    onCheckedChange = { enabled ->
+                        onToggleTrigger(FaceDownLockTrigger.ID, enabled)
+                    }
+                )
+
+                if (faceDownStatus?.pausedByBattery == true && !faceDownStatus.pauseReason.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = faceDownStatus.pauseReason,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                SettingsSwitchRow(
+                    title = "Auto-Disable Face-Down on Low Battery",
+                    subtitle = "Automatically pauses face-down monitoring when battery is low or Power Saver is active.",
+                    checked = settings.disableFaceDownOnLowBattery,
+                    onCheckedChange = { enabled ->
+                        onUpdateSetting("disable_face_down_on_low_battery") {
+                            it.copy(disableFaceDownOnLowBattery = enabled)
+                        }
+                    }
+                )
+
+                if (settings.disableFaceDownOnLowBattery) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    var batteryThresholdSlider by remember(settings.lowBatteryThresholdPct) {
+                        mutableFloatStateOf(settings.lowBatteryThresholdPct.toFloat())
+                    }
+                    Text(
+                        text = "Low Battery Pause Threshold: ${batteryThresholdSlider.roundToInt()}%",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Slider(
+                        value = batteryThresholdSlider,
+                        onValueChange = { batteryThresholdSlider = it },
+                        onValueChangeFinished = {
+                            val finalPct = batteryThresholdSlider.roundToInt().coerceIn(10, 40)
+                            onUpdateSetting("low_battery_threshold_pct") {
+                                it.copy(lowBatteryThresholdPct = finalPct)
+                            }
+                        },
+                        valueRange = 10f..40f
+                    )
+                }
+            }
+
+            // =================================================================
+            // SECTION 2: DEBUG-ONLY SETTINGS
+            // =================================================================
+            if (isDebugBuild) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                SettingsGroupHeader(
+                    title = "Debug Settings",
+                    subtitle = "Developer-only sensor threading, calibration, diagnostics, and legacy lock controls",
+                    isDebug = true
+                )
+
+                // 2A. Trigger Thread Execution Modes
+                SettingsSectionCard(
+                    title = "Trigger Thread Modes",
+                    isDebug = true
+                ) {
+                    ExecutionModeSelector(
+                        label = "Proximity Thread Mode",
+                        selected = settings.proximityExecutionMode,
+                        onSelect = { mode ->
+                            onUpdateSetting("proximity_execution_mode") {
+                                it.copy(proximityExecutionMode = mode)
+                            }
+                        }
+                    )
+
+                    if (settings.proximityExecutionMode == TriggerExecutionMode.POLLING) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        var proxPollSlider by remember(settings.proximityPollIntervalMs) {
+                            mutableFloatStateOf(settings.proximityPollIntervalMs.toFloat())
+                        }
+                        val snappedPollMs = ((proxPollSlider / 50f).roundToInt() * 50L).coerceIn(50L, 1000L)
+                        Text(
+                            text = "Proximity Poll Interval: $snappedPollMs ms",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Slider(
+                            value = proxPollSlider,
+                            onValueChange = { proxPollSlider = it },
+                            onValueChangeFinished = {
+                                val finalMs = ((proxPollSlider / 50f).roundToInt() * 50L).coerceIn(50L, 1000L)
+                                onUpdateSetting("proximity_poll_interval_ms") {
+                                    it.copy(proximityPollIntervalMs = finalMs)
+                                }
+                            },
+                            valueRange = 50f..1000f
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                    ExecutionModeSelector(
+                        label = "Face-Down Thread Mode",
+                        selected = settings.faceDownExecutionMode,
+                        onSelect = { mode ->
+                            onUpdateSetting("face_down_execution_mode") {
+                                it.copy(faceDownExecutionMode = mode)
+                            }
+                        }
+                    )
+                }
+
+                // 2B. Face-Down Sensor Fusion Calibration
+                SettingsSectionCard(
+                    title = "Face-Down Sensor Calibration",
+                    isDebug = true
+                ) {
+                    SettingsSwitchRow(
+                        title = "Proximity Assist for Face-Down",
+                        subtitle = "Confirm flip immediately when screen touches surface.",
+                        checked = settings.faceDownUseProximityAssist,
+                        onCheckedChange = { enabled ->
+                            onUpdateSetting("face_down_use_proximity_assist") {
+                                it.copy(faceDownUseProximityAssist = enabled)
+                            }
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    var flipAngleSlider by remember(settings.faceDownFlipAngleDeg) {
+                        mutableFloatStateOf(settings.faceDownFlipAngleDeg)
+                    }
+                    Text(
+                        text = "Flip Rotation Threshold: ${flipAngleSlider.roundToInt()}°",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Slider(
+                        value = flipAngleSlider,
+                        onValueChange = { flipAngleSlider = it },
+                        onValueChangeFinished = {
+                            val finalDeg = flipAngleSlider.roundToInt().toFloat()
+                            onUpdateSetting("face_down_flip_angle_deg") {
+                                it.copy(faceDownFlipAngleDeg = finalDeg)
+                            }
+                        },
+                        valueRange = 90f..160f
+                    )
+
+                    var accelVarSlider by remember(settings.faceDownAccelVariationThreshold) {
+                        mutableFloatStateOf(settings.faceDownAccelVariationThreshold)
+                    }
+                    val snappedAccelVar = (accelVarSlider * 10f).roundToInt() / 10f
+                    Text(
+                        text = "Accelerometer Variation Sensitivity: ${"%.1f".format(snappedAccelVar)} m/s²",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Slider(
+                        value = accelVarSlider,
+                        onValueChange = { accelVarSlider = it },
+                        onValueChangeFinished = {
+                            val finalThresh = (accelVarSlider * 10f).roundToInt() / 10f
+                            onUpdateSetting("face_down_accel_variation_threshold") {
+                                it.copy(faceDownAccelVariationThreshold = finalThresh)
+                            }
+                        },
+                        valueRange = 1.0f..5.0f
+                    )
+                }
+
+                // 2C. Live Sensor & Trigger Diagnostics
+                SettingsSectionCard(
+                    title = "Sensor & Trigger Diagnostics",
+                    isDebug = true
+                ) {
+                    Text(
+                        text = "Proximity Worker: ${formatRuntimeStatus(proxStatus)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!proximityDiagnostic.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = proximityDiagnostic,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Face-Down Worker: ${formatRuntimeStatus(faceDownStatus)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // 2D. Legacy Device Admin Lock (Fallback / Testing)
+                SettingsSectionCard(
+                    title = "Legacy Device Admin Lock",
+                    isDebug = true
+                ) {
+                    Text(
+                        text = if (isDeviceAdminActive) {
+                            if (isAccessibilityLockActive) {
+                                "Legacy Device Admin: Active (unused while Accessibility Screen-Lock is active; safe to deactivate)."
+                            } else {
+                                "Legacy Device Admin: Active (Android enforces PIN/password unlock after Device Admin locks — prefer Accessibility Screen-Lock above)."
+                            }
+                        } else {
+                            "Legacy Device Admin: Inactive (only needed on Android 8 or for fallback testing)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (isDeviceAdminActive) {
+                        OutlinedButton(
+                            onClick = onDeactivateDeviceAdmin,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Deactivate Legacy Device Admin")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onRequestDeviceAdmin,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Enable Legacy Device Admin (Forces PIN/Password)")
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
+private fun SettingsGroupHeader(
+    title: String,
+    subtitle: String,
+    isDebug: Boolean = false
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = if (isDebug) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
 private fun SettingsSectionCard(
     title: String,
+    isDebug: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val cardColors = if (isDebug) {
+        CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        )
+    } else {
+        CardDefaults.elevatedCardColors()
+    }
+
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
+        colors = cardColors
     ) {
         Column(
             modifier = Modifier
@@ -479,7 +557,7 @@ private fun SettingsSectionCard(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = if (isDebug) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.height(10.dp))
             content()
@@ -550,6 +628,17 @@ private fun ExecutionModeSelector(
                 modifier = Modifier.weight(1f)
             )
         }
+    }
+}
+
+private fun formatRuntimeStatus(status: TriggerRuntimeStatus?): String {
+    if (status == null) return "Unavailable"
+    if (!status.isHardwareSupported) return "Unsupported on device"
+    if (status.pausedByBattery) return "Paused (${status.pauseReason ?: "battery policy"})"
+    return if (status.isRunning) {
+        "Running (${status.executionMode.displayLabel()})"
+    } else {
+        "Stopped (${status.executionMode.displayLabel()})"
     }
 }
 
